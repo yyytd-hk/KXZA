@@ -281,8 +281,8 @@ try {
   }
   if (
     loginChecks.rightHeadingSize !== "60px" ||
-    loginChecks.rightLabelSize !== "22px" ||
-    loginChecks.rightInputSize !== "21px"
+    loginChecks.rightLabelSize !== "24px" ||
+    loginChecks.rightInputSize !== "26px"
   ) {
     throw new Error(`Right-panel font scale is incorrect: ${JSON.stringify(loginChecks)}`);
   }

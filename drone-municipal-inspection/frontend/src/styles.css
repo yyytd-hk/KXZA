@@ -2927,7 +2927,7 @@ svg {
 
 .login-form-head p {
   margin-top: 15px;
-  font-size: 24px;
+  font-size: 26px;
   line-height: 1.7;
 }
 
@@ -2963,12 +2963,12 @@ svg {
 }
 
 .role-choice strong {
-  font-size: 24px;
+  font-size: 26px;
 }
 
 .role-choice span {
   margin-top: 7px;
-  font-size: 17px;
+  font-size: 20px;
   line-height: 1.55;
 }
 
@@ -2990,7 +2990,7 @@ svg {
 
 .form-field > label,
 .form-field-label {
-  font-size: 22px;
+  font-size: 24px;
 }
 
 .input-shell {
@@ -3001,16 +3001,16 @@ svg {
 
 .input-shell .input-icon {
   width: 25px;
-  font-size: 20px;
+  font-size: 28px;
 }
 
 .input-shell input,
 .input-shell select {
-  font-size: 21px;
+  font-size: 26px;
 }
 
 .password-toggle {
-  font-size: 18px;
+  font-size: 26px;
   padding: 7px;
 }
 
@@ -3032,12 +3032,12 @@ svg {
 
 .captcha-error {
   min-height: 68px;
-  font-size: 16px;
+  font-size: 20px;
 }
 
 .form-error {
   padding: 14px 16px;
-  font-size: 18px;
+  font-size: 22px;
 }
 
 .primary-btn.login-submit {
@@ -3049,13 +3049,13 @@ svg {
 .demo-credentials {
   margin-top: 22px;
   padding: 17px 18px;
-  font-size: 16px;
+  font-size: 20px;
   line-height: 1.9;
 }
 
 .login-footnote {
   margin-top: 24px;
-  font-size: 14px;
+  font-size: 20px;
   line-height: 1.85;
 }
 
