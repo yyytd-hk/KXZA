@@ -1,0 +1,6 @@
+.cache/
+node_modules/
+*.lnk
+*.log
+.DS_Store
+Thumbs.db

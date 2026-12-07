@@ -1,0 +1,405 @@
+import {
+  FLIGHT_RECORDS,
+  FLIGHT_TASKS,
+  ROUTE_DEFAULT_POINTS,
+  ROUTE_ROIS,
+} from "./data.js";
+import {
+  escapeHtml,
+  mapCanvas,
+  pageHead,
+  priorityBadge,
+  slaText,
+  statusPill,
+  taskCard,
+} from "./ui.js";
+
+let routePoints = ROUTE_DEFAULT_POINTS.map((point, index) => ({
+  ...point,
+  index: index + 1,
+}));
+
+function fieldTasks() {
+  return `
+    ${pageHead(
+      "我的任务",
+      "飞手与整改人员共用现场执行入口，按账号权限和任务类型显示可操作页面。",
+      `<span class="status-pill status-blue">演示账号：飞行 + 整改</span>`,
+    )}
+    <div class="tabs" role="tablist" aria-label="任务类型">
+      <button class="tab-btn active" data-field-tab="all">全部任务 ${FLIGHT_TASKS.length}</button>
+      <button class="tab-btn" data-field-tab="飞行任务">飞行任务 2</button>
+      <button class="tab-btn" data-field-tab="复检任务">复检任务 1</button>
+      <button class="tab-btn" data-field-tab="整改任务">整改任务 2</button>
+    </div>
+    <div class="task-grid" id="field-task-grid">
+      ${FLIGHT_TASKS.map((task) => `<div data-kind="${escapeHtml(task.kind)}">${taskCard(task)}</div>`).join("")}
+    </div>
+    <section class="card" style="margin-top:16px">
+      <div class="card-body">
+        <div class="page-note">
+          <strong>身份合并原则：</strong>登录身份统一为“现场执行”；飞行、复检、整改是任务类型，不是新的登录身份。账号权限可限制只看到其中一类任务。
+        </div>
+      </div>
+    </section>
+  `;
+}
+
+function routeMapMarkup() {
+  return `
+    <div class="route-map-wrap" id="route-map">
+      <div class="map-toolbar">
+        <span class="map-title-chip">校园试飞区 · 航线草稿</span>
+        <div class="map-layer-tools">
+          <button class="map-layer-chip active" type="button" data-action="route-layer">标准</button>
+          <button class="map-layer-chip" type="button" data-action="route-layer">卫星</button>
+          <button class="map-layer-chip" type="button" data-action="route-layer">ROI</button>
+          <button class="map-layer-chip" type="button" data-action="route-layer">安全走廊</button>
+        </div>
+      </div>
+      <div class="demo-map interactive-map">
+        <div class="map-building building-1"></div>
+        <div class="map-building building-2"></div>
+        <div class="map-building building-3"></div>
+        <div class="map-building building-4"></div>
+        <div class="map-building building-5"></div>
+        <div class="map-building building-6"></div>
+        <div class="map-road horizontal-1"></div>
+        <div class="map-road horizontal-2"></div>
+        <div class="map-road vertical-1"></div>
+        <div class="map-road vertical-2"></div>
+        <div class="map-park"></div>
+        <div class="water"></div>
+        <div class="roi-area roi-a"><span class="roi-tag">ROI-01 消防通道</span></div>
+        <div class="roi-area roi-b"><span class="roi-tag">ROI-02 围挡</span></div>
+        <div class="no-fly-zone"><span>临时禁飞区</span></div>
+        <svg class="route-line" id="route-line" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
+      </div>
+      <div class="route-instruction">飞手手工规划 · 点击地图添加航点 · 系统只校验约束</div>
+    </div>
+  `;
+}
+
+function fieldRoute() {
+  return `
+    ${pageHead(
+      "航线设计工作台",
+      "飞手接收 ROI 后自主设计观察点、航点、拍照动作和架次；系统不自动生成最终航线。",
+      `<span class="status-pill status-blue">TASK-1207-001 · V3 草稿</span>`,
+    )}
+    <section class="route-workbench">
+      <aside class="route-panel left">
+        <div class="route-section">
+          <div class="route-section-title">任务包 <span>TASK-1207-001</span></div>
+          <div class="mission-summary">
+            <h3>学苑路消防通道周期巡飞</h3>
+            <p>飞手接收业务目标与 ROI，航线、观察点、高度和拍照动作全部由飞手确认。</p>
+            <div class="mission-tags">
+              ${priorityBadge("S0")}
+              <span class="mission-tag">14:30 截止</span>
+              <span class="mission-tag">6 个 ROI</span>
+            </div>
+          </div>
+        </div>
+        <div class="route-section">
+          <div class="route-section-title">ROI 列表 <span>只读</span></div>
+          <div class="roi-route-list">
+            ${ROUTE_ROIS.map(
+              (roi) => `
+                <div class="roi-route-item">
+                  <div><b>${escapeHtml(roi.id)} ${escapeHtml(roi.label)}</b><br><span>${escapeHtml(roi.note)}</span></div>
+                  <span>ROI</span>
+                </div>
+              `,
+            ).join("")}
+          </div>
+        </div>
+        <div class="route-section">
+          <div class="route-section-title">拍摄要求 <span>固定参数</span></div>
+          <div class="check-list">
+            <div class="check-item"><i class="check-icon">✓</i>俯视 25m，目标清晰度不低于 1080P</div>
+            <div class="check-item"><i class="check-icon">✓</i>每个 ROI 至少 2 张有效照片</div>
+            <div class="check-item"><i class="check-icon">✓</i>复检任务需继承原视角参数</div>
+          </div>
+        </div>
+      </aside>
+
+      ${routeMapMarkup()}
+
+      <aside class="route-panel right">
+        <div class="route-section">
+          <div class="route-section-title">飞行参数 <span>飞手设置</span></div>
+          <div class="range-row">
+            <div class="range-head"><span>飞行高度</span><b id="altitude-value">25 m</b></div>
+            <input id="altitude-range" type="range" min="10" max="60" value="25" step="1" />
+          </div>
+          <div class="range-row">
+            <div class="range-head"><span>巡航速度</span><b id="speed-value">4.5 m/s</b></div>
+            <input id="speed-range" type="range" min="2" max="10" value="4.5" step="0.5" />
+          </div>
+          <div class="range-row">
+            <div class="range-head"><span>悬停拍照</span><b id="hover-value">3 s</b></div>
+            <input id="hover-range" type="range" min="1" max="8" value="3" step="1" />
+          </div>
+        </div>
+        <div class="route-section">
+          <div class="route-section-title">架次估算 <span>实时</span></div>
+          <div class="metric-box">
+            <div><span>预计耗电</span><br><strong id="battery-value">64%</strong></div>
+            <span>返航余量 30%<br><b id="route-length">约 320 m</b></span>
+          </div>
+        </div>
+        <div class="route-section">
+          <div class="route-section-title">系统校验 <span id="check-count">3 项通过</span></div>
+          <div class="check-list">
+            <div class="check-item"><i class="check-icon">✓</i>未穿越禁飞区与地理围栏</div>
+            <div class="check-item"><i class="check-icon">✓</i>电量与返航余量满足要求</div>
+            <div class="check-item warn"><i class="check-icon">!</i>2 号观察点距树木较近，建议外移 3m</div>
+          </div>
+        </div>
+      </aside>
+
+      <footer class="route-footer">
+        <div class="route-version">
+          <span class="version-pill">V3 草稿</span>
+          <span>航点：<b id="waypoint-count">${routePoints.length}</b></span>
+          <span>飞手：王飞手 · 修改于 10:36</span>
+        </div>
+        <div class="route-footer-actions">
+          <button class="ghost-btn" data-action="clear-route">清空航点</button>
+          <button class="secondary-btn" data-action="validate-route">约束校验</button>
+          <button class="primary-btn" data-action="save-route">保存并冻结</button>
+        </div>
+      </footer>
+    </section>
+  `;
+}
+
+function fieldFlight() {
+  return `
+    ${pageHead(
+      "飞行执行",
+      "显示飞前检查、实时遥测、当前航点和异常中止入口。",
+      `<span class="status-pill status-orange">待起飞</span>
+       <button class="primary-btn" data-action="start-flight">开始执行</button>`,
+    )}
+    <div class="dashboard-grid">
+      ${mapCanvas({ title: "实时遥测 · 计划航线 / 实际轨迹", showNoFly: true, eventPins: false })}
+      <div class="stack">
+        <section class="card">
+          <div class="card-head"><div class="card-title">飞前检查</div><span class="card-extra">4 / 5 完成</span></div>
+          <div class="card-body">
+            <div class="check-list">
+              <div class="check-item"><i class="check-icon">✓</i>桨叶、机架与载荷固定检查完成</div>
+              <div class="check-item"><i class="check-icon">✓</i>电池健康度 96%，返航余量 30%</div>
+              <div class="check-item"><i class="check-icon">✓</i>遥控链路与 4G 链路正常</div>
+              <div class="check-item"><i class="check-icon">✓</i>空域与天气条件复核完成</div>
+              <div class="check-item warn"><i class="check-icon">!</i>等待飞控任务 ACK 确认</div>
+            </div>
+          </div>
+        </section>
+        <section class="card">
+          <div class="card-head"><div class="card-title">实时状态</div><span class="card-extra">10:48:22</span></div>
+          <div class="card-body">
+            <div class="detail-list">
+              <div class="detail-row"><span>当前航点</span><b>3 / 8</b></div>
+              <div class="detail-row"><span>飞行高度</span><b>25.2 m</b></div>
+              <div class="detail-row"><span>速度</span><b>4.3 m/s</b></div>
+              <div class="detail-row"><span>剩余电量</span><b>82%</b></div>
+              <div class="detail-row"><span>链路状态</span><b><span class="status-pill status-green">正常</span></b></div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  `;
+}
+
+function fieldRecords() {
+  return `
+    ${pageHead(
+      "执行记录",
+      "保留计划航线、实际轨迹、航线版本、拍摄点与数据完整性。",
+      `<button class="secondary-btn" data-action="export-flight-record">导出记录</button>`,
+    )}
+    <section class="card">
+      <div class="card-head">
+        <div class="card-title">架次记录</div>
+        <span class="card-extra">计划与实际差异实时归档</span>
+      </div>
+      <div class="data-table-wrap">
+        <table class="data-table">
+          <thead><tr><th>架次</th><th>任务</th><th>执行时间</th><th>航线版本</th><th>飞手</th><th>状态</th><th>照片</th><th>时长</th></tr></thead>
+          <tbody>
+            ${FLIGHT_RECORDS.map(
+              (record) => `
+                <tr>
+                  <td>${escapeHtml(record.id)}</td>
+                  <td class="title-cell">${escapeHtml(record.task)}</td>
+                  <td>${escapeHtml(record.date)}</td>
+                  <td>${escapeHtml(record.routeVersion)}</td>
+                  <td>${escapeHtml(record.pilot)}</td>
+                  <td>${statusPill(record.result, record.result === "已完成" ? "green" : "orange")}</td>
+                  <td>${escapeHtml(record.photos)}</td>
+                  <td>${escapeHtml(record.duration)}</td>
+                </tr>
+              `,
+            ).join("")}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  `;
+}
+
+function fieldRectify() {
+  return `
+    ${pageHead(
+      "整改反馈",
+      "查看问题证据、接单、上传整改照片并提交验收。",
+      `<span class="status-pill status-red">1 项即将超时</span>`,
+    )}
+    <div class="review-layout">
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <div class="card-title">清理消防通道临时设施</div>
+            <div class="card-extra">WO-1207-001 · EVT-1207-001</div>
+          </div>
+          ${priorityBadge("S0", true)}
+        </div>
+        <div class="card-body">
+          <div class="evidence-preview">
+            <span class="evidence-badge">问题证据 · 学苑路 3 号点位</span>
+            <div class="detect-box"><span>临时设施占用</span></div>
+          </div>
+          <div class="upload-zone" data-action="fake-upload" style="margin-top:13px">
+            <div><strong>点击上传整改后照片</strong>支持 JPG / PNG，至少 1 张现场照片</div>
+          </div>
+        </div>
+      </section>
+      <div class="stack">
+        <section class="card">
+          <div class="card-head"><div class="card-title">工单要求</div><span class="card-extra">剩 42 分钟</span></div>
+          <div class="card-body">
+            <div class="detail-list">
+              <div class="detail-row"><span>责任部门</span><b>城管</b></div>
+              <div class="detail-row"><span>问题位置</span><b>学苑路 3 号点位</b></div>
+              <div class="detail-row"><span>整改说明</span><b>清理车辆、杂物或临时设施，恢复消防通道净宽</b></div>
+              <div class="detail-row"><span>复检方式</span><b>自动生成同点位复检任务</b></div>
+            </div>
+          </div>
+        </section>
+        <section class="card">
+          <div class="card-body">
+            <button class="primary-btn" style="width:100%" data-action="open-rectification">填写说明并提交验收</button>
+          </div>
+        </section>
+      </div>
+    </div>
+  `;
+}
+
+const pages = {
+  "field-tasks": fieldTasks,
+  "field-route": fieldRoute,
+  "field-flight": fieldFlight,
+  "field-records": fieldRecords,
+  "field-rectify": fieldRectify,
+};
+
+export function renderFieldPage(pageId) {
+  return (pages[pageId] || fieldTasks)();
+}
+
+function renderRouteOverlay() {
+  const svg = document.querySelector("#route-line");
+  if (!svg) return;
+
+  const points = routePoints.map((point) => `${point.x},${point.y}`).join(" ");
+  svg.innerHTML = `
+    <polyline points="${points}" fill="none" stroke="rgba(18,94,195,.17)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" />
+    <polyline points="${points}" fill="none" stroke="#1769e0" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" />
+    ${routePoints
+      .map(
+        (point, index) => `
+          <circle cx="${point.x}" cy="${point.y}" r="1.15" fill="white" stroke="#1769e0" stroke-width=".65" vector-effect="non-scaling-stroke" />
+          <text x="${point.x}" y="${point.y - 2.2}" text-anchor="middle" font-size="1.55" font-weight="700" fill="#115bc8">${index + 1}</text>
+        `,
+      )
+      .join("")}
+  `;
+  renderRouteMetrics();
+}
+
+function renderRouteMetrics() {
+  const count = document.querySelector("#waypoint-count");
+  const length = document.querySelector("#route-length");
+  const battery = document.querySelector("#battery-value");
+  if (count) count.textContent = String(routePoints.length);
+  if (length) length.textContent = `约 ${Math.max(0, routePoints.length - 1) * 46} m`;
+  if (battery) battery.textContent = `${Math.min(92, 38 + Math.max(0, routePoints.length - 1) * 4)}%`;
+}
+
+export function mountFieldPage(pageId, { toast }) {
+  if (pageId === "field-tasks") {
+    document.querySelectorAll("[data-field-tab]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const kind = button.dataset.fieldTab;
+        document.querySelectorAll("[data-field-tab]").forEach((item) => item.classList.remove("active"));
+        button.classList.add("active");
+        document.querySelectorAll("#field-task-grid [data-kind]").forEach((item) => {
+          item.classList.toggle("hidden", kind !== "all" && item.dataset.kind !== kind);
+        });
+      });
+    });
+  }
+
+  if (pageId === "field-route") {
+    const map = document.querySelector("#route-map");
+    renderRouteOverlay();
+
+    map?.addEventListener("click", (event) => {
+      if (event.target.closest(".map-toolbar") || event.target.closest(".route-instruction")) {
+        return;
+      }
+      const rect = map.getBoundingClientRect();
+      const x = ((event.clientX - rect.left) / rect.width) * 100;
+      const y = ((event.clientY - rect.top) / rect.height) * 100;
+      if (x < 2 || x > 98 || y < 5 || y > 96) return;
+      routePoints.push({
+        x: Number(x.toFixed(2)),
+        y: Number(y.toFixed(2)),
+        label: `观察点 ${routePoints.length + 1}`,
+        index: routePoints.length + 1,
+      });
+      renderRouteOverlay();
+      toast(`已添加第 ${routePoints.length} 个航点`, "info");
+    });
+
+    const bindRange = (id, outputId, suffix) => {
+      const input = document.querySelector(`#${id}`);
+      const output = document.querySelector(`#${outputId}`);
+      input?.addEventListener("input", () => {
+        if (output) output.textContent = `${input.value}${suffix}`;
+      });
+    };
+
+    bindRange("altitude-range", "altitude-value", " m");
+    bindRange("speed-range", "speed-value", " m/s");
+    bindRange("hover-range", "hover-value", " s");
+  }
+}
+
+export function clearRoutePoints() {
+  routePoints = [];
+  renderRouteOverlay();
+}
+
+export function resetRoutePoints() {
+  routePoints = ROUTE_DEFAULT_POINTS.map((point, index) => ({
+    ...point,
+    index: index + 1,
+  }));
+  renderRouteOverlay();
+}

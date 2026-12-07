@@ -1,0 +1,10 @@
+{
+  "name": "kongxun-chengan-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "空巡城安无人机市政巡检与闭环处置平台前端原型",
+  "scripts": {
+    "start": "node server.mjs"
+  }
+}

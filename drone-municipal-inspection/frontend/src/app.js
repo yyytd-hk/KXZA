@@ -1,0 +1,810 @@
+import { api, getPasswordRuleText, validatePassword } from "./api.js";
+import { EVENTS, RISKS, ROLE_META } from "./data.js";
+import { renderLeaderPage } from "./pages-leader.js";
+import { renderOperationsPage } from "./pages-operations.js";
+import {
+  clearRoutePoints,
+  mountFieldPage,
+  renderFieldPage,
+} from "./pages-field.js";
+import {
+  escapeHtml,
+  openModal,
+  priorityBadge,
+  statusPill,
+  toast,
+} from "./ui.js";
+
+const app = document.querySelector("#app");
+const SESSION_KEY = "kxza.session";
+
+let session = loadSession();
+let selectedRole = "leader";
+let captchaText = "";
+
+function loadSession() {
+  try {
+    const value = window.sessionStorage.getItem(SESSION_KEY);
+    return value ? JSON.parse(value) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveSession(nextSession) {
+  session = nextSession;
+  window.sessionStorage.setItem(SESSION_KEY, JSON.stringify(nextSession));
+}
+
+function clearSession() {
+  session = null;
+  window.sessionStorage.removeItem(SESSION_KEY);
+}
+
+function getCurrentPage() {
+  return window.location.hash.replace(/^#\/?/, "") || null;
+}
+
+function navigate(pageId) {
+  if (!pageId) return;
+  if (getCurrentPage() === pageId) {
+    render();
+    return;
+  }
+  window.location.hash = pageId;
+}
+
+function getRoleForPage(pageId) {
+  if (pageId?.startsWith("leader-")) return "leader";
+  if (pageId?.startsWith("ops-")) return "operations";
+  if (pageId?.startsWith("field-")) return "field";
+  return null;
+}
+
+function getPageTitle(role, pageId) {
+  return ROLE_META[role]?.nav.find((item) => item.id === pageId)?.label || "工作台";
+}
+
+function randomCaptchaCode(length = 4) {
+  const alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const cryptoObject = window.crypto;
+  const values = new Uint32Array(length);
+  cryptoObject.getRandomValues(values);
+  return Array.from(values, (value) => alphabet[value % alphabet.length]).join("");
+}
+
+function drawCaptcha(canvas, code) {
+  const dpr = Math.max(1, window.devicePixelRatio || 1);
+  const width = 150;
+  const height = 48;
+  canvas.width = width * dpr;
+  canvas.height = height * dpr;
+  const ctx = canvas.getContext("2d");
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, width, height);
+
+  const gradient = ctx.createLinearGradient(0, 0, width, height);
+  gradient.addColorStop(0, "#e8f6ff");
+  gradient.addColorStop(0.5, "#f7fbff");
+  gradient.addColorStop(1, "#def2ff");
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, width, height);
+
+  for (let i = 0; i < 6; i += 1) {
+    ctx.beginPath();
+    ctx.strokeStyle = `rgba(${40 + i * 9}, ${111 + i * 5}, ${174 + i * 4}, .22)`;
+    ctx.lineWidth = 1;
+    ctx.moveTo(Math.random() * width, Math.random() * height);
+    ctx.bezierCurveTo(
+      Math.random() * width,
+      Math.random() * height,
+      Math.random() * width,
+      Math.random() * height,
+      Math.random() * width,
+      Math.random() * height,
+    );
+    ctx.stroke();
+  }
+
+  const colors = ["#0f4f96", "#1769e0", "#1a76bb", "#0b6c86"];
+  [...code].forEach((character, index) => {
+    ctx.save();
+    const x = 23 + index * 31;
+    const y = 32 + (Math.random() - 0.5) * 7;
+    ctx.translate(x, y);
+    ctx.rotate((Math.random() - 0.5) * 0.34);
+    ctx.font = `800 ${21 + Math.floor(Math.random() * 5)}px "Microsoft YaHei", sans-serif`;
+    ctx.fillStyle = colors[index % colors.length];
+    ctx.fillText(character, 0, 0);
+    ctx.restore();
+  });
+
+  for (let i = 0; i < 28; i += 1) {
+    ctx.beginPath();
+    ctx.fillStyle = `rgba(35, 106, 170, ${0.08 + Math.random() * 0.15})`;
+    ctx.arc(Math.random() * width, Math.random() * height, Math.random() * 1.4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function refreshCaptcha() {
+  captchaText = randomCaptchaCode();
+  const canvas = document.querySelector("#captcha-canvas");
+  if (canvas) drawCaptcha(canvas, captchaText);
+}
+
+function renderLogin(errorMessage = "") {
+  const role = ROLE_META[selectedRole];
+  document.title = "登录｜空巡城安";
+  app.innerHTML = `
+    <main class="login-page">
+      <section class="login-brand-panel">
+        <div class="brand-lockup">
+          <div class="brand-symbol" aria-hidden="true"></div>
+          <div class="brand-lockup-copy">
+            <strong>空巡城安</strong>
+            <span>无人机市政巡检与闭环处置平台</span>
+          </div>
+        </div>
+        <div class="login-hero">
+          <div class="login-eyebrow">Low-altitude city governance</div>
+          <h1>让每一次低空巡检<span>形成治理闭环</span></h1>
+          <p>从高风险 ROI 任务到飞手航线设计、事件复核、工单整改与自动复检，用明确的优先级和时限组织城市治理。</p>
+        </div>
+        <div class="login-flow" aria-label="业务流程">
+          <span class="login-flow-item"><b>01</b>ROI 任务</span>
+          <span class="login-flow-separator">›</span>
+          <span class="login-flow-item"><b>02</b>飞手规划</span>
+          <span class="login-flow-separator">›</span>
+          <span class="login-flow-item"><b>03</b>事件复核</span>
+          <span class="login-flow-separator">›</span>
+          <span class="login-flow-item"><b>04</b>整改复检</span>
+          <span class="login-flow-separator">›</span>
+          <span class="login-flow-item"><b>05</b>闭环交付</span>
+        </div>
+      </section>
+
+      <section class="login-form-panel">
+        <div class="login-form-wrap">
+          <header class="login-form-head">
+            <h2>选择身份并登录</h2>
+            <p>三个身份拥有不同导航和任务路径；演示账号可直接验证完整闭环。</p>
+          </header>
+
+          <div class="role-selector" role="radiogroup" aria-label="选择登录身份">
+            ${Object.values(ROLE_META)
+              .map(
+                (item) => `
+                  <button class="role-choice ${item.key === selectedRole ? "active" : ""}" type="button" data-login-role="${item.key}" role="radio" aria-checked="${item.key === selectedRole}">
+                    <span class="role-choice-icon">${item.short}</span>
+                    <strong>${item.label}</strong>
+                    <span>${item.description}</span>
+                  </button>
+                `,
+              )
+              .join("")}
+          </div>
+
+          <form id="login-form" class="login-form" novalidate>
+            ${errorMessage ? `<div class="form-error" role="alert">${escapeHtml(errorMessage)}</div>` : ""}
+            <div class="form-field">
+              <label for="username">账号</label>
+              <div class="input-shell">
+                <span class="input-icon">●</span>
+                <input id="username" name="username" autocomplete="username" placeholder="请输入演示账号" value="${escapeHtml(role.username)}" />
+              </div>
+            </div>
+            <div class="form-field">
+              <label for="password">密码</label>
+              <div class="input-shell">
+                <span class="input-icon">◇</span>
+                <input id="password" name="password" type="password" autocomplete="current-password" placeholder="英文字母 + 数字，不少于 6 位" />
+                <button class="password-toggle" type="button" data-action="toggle-password" aria-label="显示密码">显示</button>
+              </div>
+            </div>
+            <div class="form-field">
+              <label for="captcha-input">图形验证码</label>
+              <div class="captcha-row">
+                <div class="input-shell">
+                  <span class="input-icon">◎</span>
+                  <input id="captcha-input" name="captcha" autocomplete="off" maxlength="4" placeholder="输入右侧字符" />
+                </div>
+                <button class="captcha-box" id="captcha-refresh" type="button" aria-label="刷新图形验证码">
+                  <canvas id="captcha-canvas" width="150" height="48"></canvas>
+                </button>
+              </div>
+            </div>
+            <button class="primary-btn login-submit" type="submit">登 录</button>
+          </form>
+
+          <div class="demo-credentials">
+            <strong>演示账号：</strong>
+            管理领导 <b>leader / Leader1</b> · 业务运营 <b>ops / Ops123</b> · 现场执行 <b>field / Field1</b>
+          </div>
+          <div class="login-footnote">
+            密码规则：${getPasswordRuleText()}。图形验证码每次进入登录页都会重新生成；正式环境由后端签发并校验。
+          </div>
+        </div>
+      </section>
+    </main>
+  `;
+
+  refreshCaptcha();
+  bindLoginEvents();
+}
+
+function bindLoginEvents() {
+  document.querySelectorAll("[data-login-role]").forEach((button) => {
+    button.addEventListener("click", () => {
+      selectedRole = button.dataset.loginRole;
+      renderLogin();
+    });
+  });
+
+  document.querySelector("#captcha-refresh").addEventListener("click", refreshCaptcha);
+  document.querySelector('[data-action="toggle-password"]').addEventListener("click", (event) => {
+    const input = document.querySelector("#password");
+    input.type = input.type === "password" ? "text" : "password";
+    event.currentTarget.textContent = input.type === "password" ? "显示" : "隐藏";
+  });
+
+  document.querySelector("#login-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const { username: usernameInput, password: passwordInput, captcha: captchaInput } = form.elements;
+    const username = usernameInput.value.trim();
+    const password = passwordInput.value;
+    const captcha = captchaInput.value.trim().toUpperCase();
+    const submit = form.querySelector('button[type="submit"]');
+
+    if (!validatePassword(password)) {
+      renderLogin(`密码不符合规则：${getPasswordRuleText()}`);
+      document.querySelector("#username").value = username;
+      return;
+    }
+    if (captcha !== captchaText) {
+      renderLogin("图形验证码错误，请重新输入。");
+      document.querySelector("#username").value = username;
+      return;
+    }
+
+    submit.disabled = true;
+    submit.textContent = "登 录 中";
+    try {
+      const result = await api.login({ username, password, role: selectedRole });
+      saveSession(result);
+      toast(`欢迎，${result.user.name}`, "success");
+      navigate(ROLE_META[selectedRole].home);
+    } catch (error) {
+      renderLogin(error.message);
+      document.querySelector("#username").value = username;
+    }
+  });
+}
+
+function renderAppShell(pageId) {
+  const role = session.user.role;
+  const roleMeta = ROLE_META[role];
+  const allowedPage =
+    getRoleForPage(pageId) === role && roleMeta.nav.some((item) => item.id === pageId)
+      ? pageId
+      : roleMeta.home;
+
+  if (allowedPage !== pageId) {
+    window.location.hash = allowedPage;
+    return;
+  }
+
+  const pageTitle = getPageTitle(role, allowedPage);
+  document.title = `${pageTitle}｜空巡城安`;
+
+  app.innerHTML = `
+    <div class="app-shell">
+      <aside class="sidebar">
+        <div class="sidebar-brand">
+          <div class="brand-symbol" aria-hidden="true"></div>
+          <div>
+            <strong>空巡城安</strong>
+            <span>LOW-ALTITUDE GOVERNANCE</span>
+          </div>
+        </div>
+        <div class="nav-section-label">${escapeHtml(roleMeta.label)}工作区</div>
+        <nav class="side-nav" aria-label="${escapeHtml(roleMeta.label)}导航">
+          ${roleMeta.nav
+            .map(
+              (item) => `
+                <button class="nav-link ${item.id === allowedPage ? "active" : ""}" data-route="${item.id}">
+                  <span class="nav-icon">${item.icon}</span>
+                  <span>${item.label}</span>
+                </button>
+              `,
+            )
+            .join("")}
+        </nav>
+        <div class="sidebar-foot">
+          <strong>当前权限边界</strong>
+          ${
+            role === "leader"
+              ? "风险督办 · 重大审批 · 成效查看"
+              : role === "operations"
+                ? "ROI 规则 · 事件复核 · 派单验收"
+                : "任务接收 · 航线设计 · 飞行与整改"
+          }
+        </div>
+      </aside>
+
+      <div class="main-shell">
+        <header class="topbar">
+          <div class="topbar-left">
+            <div class="breadcrumb"><span>空巡城安</span><span>/</span><span>${escapeHtml(roleMeta.label)}</span><span>/</span><b>${escapeHtml(pageTitle)}</b></div>
+            <span class="role-badge">${escapeHtml(roleMeta.label)}</span>
+          </div>
+          <div class="topbar-right">
+            <div class="urgency-legend" aria-label="优先级图例">
+              <span class="legend-item s0"><i class="legend-dot"></i>S0 立即</span>
+              <span class="legend-item s1"><i class="legend-dot"></i>S1 当日</span>
+              <span class="legend-item s2"><i class="legend-dot"></i>S2 计划</span>
+              <span class="legend-item s3"><i class="legend-dot"></i>S3 常态</span>
+            </div>
+            <div class="user-menu">
+              <button class="user-trigger" type="button" data-action="toggle-user-menu">
+                <span class="avatar">${escapeHtml(session.user.name.slice(0, 1))}</span>
+                <span class="user-copy"><strong>${escapeHtml(session.user.name)}</strong><span>${escapeHtml(session.user.department)}</span></span>
+              </button>
+              <div class="user-dropdown hidden" id="user-dropdown">
+                <button class="dropdown-item" data-action="change-password">修改密码</button>
+                <button class="dropdown-item danger" data-action="logout">退出登录</button>
+              </div>
+            </div>
+          </div>
+        </header>
+        <main class="content">${renderPage(role, allowedPage)}</main>
+      </div>
+    </div>
+  `;
+
+  mountFieldPage(allowedPage, { toast });
+}
+
+function renderPage(role, pageId) {
+  if (role === "leader") return renderLeaderPage(pageId);
+  if (role === "operations") return renderOperationsPage(pageId);
+  return renderFieldPage(pageId);
+}
+
+function render() {
+  if (!session) {
+    renderLogin();
+    return;
+  }
+  renderAppShell(getCurrentPage() || ROLE_META[session.user.role].home);
+}
+
+function openPasswordModal() {
+  openModal(
+    `
+      <div class="modal-head">
+        <h3>修改登录密码</h3>
+        <button class="icon-btn" type="button" data-modal-close aria-label="关闭">×</button>
+      </div>
+      <form id="password-form">
+        <div class="modal-body">
+          <div class="form-grid">
+            <label>当前密码
+              <input name="currentPassword" type="password" autocomplete="current-password" required />
+            </label>
+            <label>新密码
+              <input name="newPassword" type="password" autocomplete="new-password" required />
+            </label>
+            <label>确认新密码
+              <input name="confirmPassword" type="password" autocomplete="new-password" required />
+            </label>
+            <div class="form-help">${getPasswordRuleText()}。</div>
+            <div class="form-error hidden" id="password-error"></div>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button class="ghost-btn" type="button" data-modal-close>取消</button>
+          <button class="primary-btn" type="submit">确认修改</button>
+        </div>
+      </form>
+    `,
+    {
+      onMount(root, close) {
+        const form = root.querySelector("#password-form");
+        form.addEventListener("submit", async (event) => {
+          event.preventDefault();
+          const error = root.querySelector("#password-error");
+          const newPassword = form.elements.newPassword.value;
+          const confirmPassword = form.elements.confirmPassword.value;
+          if (!validatePassword(newPassword)) {
+            error.textContent = getPasswordRuleText();
+            error.classList.remove("hidden");
+            return;
+          }
+          if (newPassword !== confirmPassword) {
+            error.textContent = "两次输入的新密码不一致";
+            error.classList.remove("hidden");
+            return;
+          }
+          try {
+            await api.changePassword({
+              username: session.user.username,
+              currentPassword: form.elements.currentPassword.value,
+              newPassword,
+            });
+            toast("密码修改成功，下次登录请使用新密码", "success");
+            close();
+          } catch (requestError) {
+            error.textContent = requestError.message;
+            error.classList.remove("hidden");
+          }
+        });
+      },
+    },
+  );
+}
+
+function openRiskModal(id) {
+  const data = RISKS.find((item) => item.id === id);
+  openModal(
+    `
+      <div class="modal-head">
+        <h3>风险事项详情</h3>
+        <button class="icon-btn" type="button" data-modal-close>×</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="event-side-top">
+            ${priorityBadge(data?.priority || "S1")}
+            ${statusPill(data?.status || "待处置", "orange")}
+          </div>
+          <h3 style="margin:0;color:var(--navy-900);font-size:17px">${escapeHtml(data?.title || "风险事项")}</h3>
+          <div class="detail-list">
+            <div class="detail-row"><span>事件编号</span><b>${escapeHtml(id)}</b></div>
+            <div class="detail-row"><span>责任部门</span><b>${escapeHtml(data?.department || "待确认")}</b></div>
+            <div class="detail-row"><span>剩余时限</span><b>${escapeHtml(data?.deadline || "待计算")}</b></div>
+            <div class="detail-row"><span>首次发现</span><b>${escapeHtml(data?.time || "今日 12:08")}</b></div>
+          </div>
+          <div class="page-note">管理领导可执行催办、升级和跨部门协调，但不直接修改航线、ROI 或飞手参数。</div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="ghost-btn" type="button" data-modal-close>关闭</button>
+        <button class="primary-btn" type="button" data-action="escalate-risk">发起催办</button>
+      </div>
+    `,
+    { width: "580px" },
+  );
+}
+
+function openTaskModal() {
+  openModal(
+    `
+      <div class="modal-head">
+        <h3>创建 ROI 巡检任务</h3>
+        <button class="icon-btn" type="button" data-modal-close>×</button>
+      </div>
+      <form id="task-form">
+        <div class="modal-body">
+          <div class="form-grid">
+            <label>任务名称<input name="title" placeholder="例如：暴雨预警排水口核验" required /></label>
+            <div class="form-grid two">
+              <label>风险等级
+                <select name="priority">
+                  <option value="S0">S0 高风险紧急</option>
+                  <option value="S1">S1 较高优先级</option>
+                  <option value="S2">S2 计划性维护</option>
+                  <option value="S3">S3 常态化治理</option>
+                </select>
+              </label>
+              <label>任务来源
+                <select name="type">
+                  <option>周期任务</option>
+                  <option>告警触发</option>
+                  <option>外部告警</option>
+                  <option>人工补录</option>
+                </select>
+              </label>
+            </div>
+            <div class="form-grid two">
+              <label>巡检区域<input name="region" placeholder="例如：东门片区" required /></label>
+              <label>ROI 数量<input name="rois" type="number" min="1" value="1" required /></label>
+            </div>
+            <label>截止时间<input name="deadline" placeholder="例如：今日 16:00 前" required /></label>
+            <label>拍摄要求<textarea name="requirement" placeholder="只描述业务目标和证据要求，不填写航点"></textarea></label>
+            <div class="page-note">任务下发后进入“待飞手规划”，航线由现场执行人员独立设计。</div>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button class="ghost-btn" type="button" data-modal-close>取消</button>
+          <button class="primary-btn" type="submit">创建并下发</button>
+        </div>
+      </form>
+    `,
+    {
+      width: "620px",
+      onMount(root, close) {
+        root.querySelector("#task-form").addEventListener("submit", async (event) => {
+          event.preventDefault();
+          const form = event.currentTarget;
+          await api.createTask({
+            title: form.elements.title.value.trim(),
+            priority: form.elements.priority.value,
+            type: form.elements.type.value,
+            source: `${form.elements.type.value} · 业务运营创建`,
+            region: form.elements.region.value.trim(),
+            rois: Number(form.elements.rois.value),
+            status: "待飞手规划",
+            statusTone: "blue",
+            deadline: form.elements.deadline.value.trim(),
+            deadlineTone: form.elements.priority.value === "S0" ? "danger" : "warning",
+            requirement: form.elements.requirement.value.trim() || "按 ROI 业务要求完成证据采集",
+            owner: "待分配",
+          });
+          close();
+          toast("任务已创建，等待飞手设计航线", "success");
+          render();
+        });
+      },
+    },
+  );
+}
+
+function openEventModal(eventId) {
+  const event = EVENTS.find((item) => item.id === eventId);
+  openModal(
+    `
+      <div class="modal-head">
+        <h3>事件复核详情</h3>
+        <button class="icon-btn" type="button" data-modal-close>×</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="event-side-top">
+            ${priorityBadge(event?.priority || "S1")}
+            ${statusPill(event?.status || "待复核", "orange")}
+          </div>
+          <h3 style="margin:0;color:var(--navy-900);font-size:16px">${escapeHtml(event?.title || "疑似事件")}</h3>
+          <div class="detail-list">
+            <div class="detail-row"><span>来源</span><b>${escapeHtml(event?.source || "视觉识别")}</b></div>
+            <div class="detail-row"><span>置信度</span><b>${escapeHtml(event?.confidence || "88%")}</b></div>
+            <div class="detail-row"><span>坐标</span><b>${escapeHtml(event?.coordinates || "待定位")}</b></div>
+            <div class="detail-row"><span>处理建议</span><b>人工确认后再生成工单</b></div>
+          </div>
+          <div class="page-note">模型输出只代表“疑似事件”，确认、升级或驳回均需保留人工操作记录。</div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="ghost-btn" type="button" data-modal-close>关闭</button>
+        <button class="danger-btn" type="button" data-action="reject-event" data-id="${escapeHtml(eventId)}">驳回误报</button>
+        <button class="primary-btn" type="button" data-action="confirm-event" data-id="${escapeHtml(eventId)}">确认并派单</button>
+      </div>
+    `,
+    { width: "580px" },
+  );
+}
+
+function openRectificationModal() {
+  openModal(
+    `
+      <div class="modal-head">
+        <h3>提交整改反馈</h3>
+        <button class="icon-btn" type="button" data-modal-close>×</button>
+      </div>
+      <form id="rectification-form">
+        <div class="modal-body">
+          <div class="form-grid">
+            <div class="event-side-top">${priorityBadge("S0")}<span class="sla sla-danger">剩 42 分钟</span></div>
+            <label>整改说明<textarea name="note" required placeholder="说明已清理的车辆、杂物或临时设施，以及现场恢复情况"></textarea></label>
+            <label>现场照片
+              <input name="photos" type="file" accept="image/png,image/jpeg" multiple required />
+            </label>
+            <div class="page-note">提交后工单进入“待验收”，系统将自动创建同点位复检任务。</div>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button class="ghost-btn" type="button" data-modal-close>取消</button>
+          <button class="primary-btn" type="submit">提交整改证据</button>
+        </div>
+      </form>
+    `,
+    {
+      onMount(root, close) {
+        root.querySelector("#rectification-form").addEventListener("submit", async (event) => {
+          event.preventDefault();
+          const form = event.currentTarget;
+          await api.submitRectification({
+            workOrderId: "WO-1207-001",
+            note: form.elements.note.value.trim(),
+            photos: [...form.elements.photos.files].map((file) => file.name),
+          });
+          close();
+          toast("整改证据已提交，系统已生成复检任务", "success");
+        });
+      },
+    },
+  );
+}
+
+async function reviewEvent(id, decision) {
+  try {
+    await api.reviewEvent(id, decision);
+    document.querySelector("#modal-root").innerHTML = "";
+    toast(decision === "confirm" ? "事件已确认，可生成整改工单" : "事件已驳回并归档为误报", "success");
+    render();
+  } catch (error) {
+    toast(error.message, "error");
+  }
+}
+
+function bindGlobalActions() {
+  document.addEventListener("click", (event) => {
+    const routeButton = event.target.closest("[data-route]");
+    if (routeButton) {
+      navigate(routeButton.dataset.route);
+      return;
+    }
+
+    if (event.target.closest('[data-action="toggle-user-menu"]')) {
+      document.querySelector("#user-dropdown")?.classList.toggle("hidden");
+      return;
+    }
+
+    const actionButton = event.target.closest("[data-action]");
+    if (!actionButton) return;
+    const action = actionButton.dataset.action;
+
+    if (action === "logout") {
+      api.logout();
+      clearSession();
+      toast("已安全退出", "info");
+      window.location.hash = "";
+      renderLogin();
+      return;
+    }
+
+    if (action === "change-password") {
+      openPasswordModal();
+      return;
+    }
+
+    if (action === "export-report" || action === "export-flight-record") {
+      toast("演示版已生成导出任务，正式接口将返回下载地址", "success");
+      return;
+    }
+
+    if (action === "escalate-risk") {
+      toast("催办已发送至责任部门，并记录审计日志", "success");
+      return;
+    }
+
+    if (action === "view-risk") {
+      openRiskModal(actionButton.dataset.id);
+      return;
+    }
+
+    if (action === "approve") {
+      toast("审批已通过，记录已写入审计日志", "success");
+      return;
+    }
+
+    if (action === "reject-approval") {
+      toast("事项已退回业务运营补充材料", "info");
+      return;
+    }
+
+    if (action === "create-task") {
+      openTaskModal();
+      return;
+    }
+
+    if (action === "view-task") {
+      toast(`任务 ${actionButton.dataset.id} 的完整详情接口已预留`, "info");
+      return;
+    }
+
+    if (action === "send-task") {
+      toast("ROI 任务已下发至现场执行人员", "success");
+      return;
+    }
+
+    if (action === "new-roi" || action === "edit-roi") {
+      toast("已进入 ROI 框选模式，正式版将调用地图多边形绘制能力", "info");
+      return;
+    }
+
+    if (action === "open-event") {
+      openEventModal(actionButton.dataset.id);
+      return;
+    }
+
+    if (action === "confirm-event") {
+      reviewEvent(actionButton.dataset.id, "confirm");
+      return;
+    }
+
+    if (action === "reject-event") {
+      reviewEvent(actionButton.dataset.id, "reject");
+      return;
+    }
+
+    if (action === "manual-review") {
+      toast("已转入人工现场核查，并保留原事件链", "info");
+      return;
+    }
+
+    if (action === "dispatch-workorder") {
+      toast("派单面板将调用 POST /api/work-orders 接口", "info");
+      return;
+    }
+
+    if (action === "request-verification") {
+      toast("已生成复检任务草稿，等待飞手确认复检航线", "success");
+      return;
+    }
+
+    if (action === "pass-verification") {
+      toast("复验通过，事件已关闭并生成证据包", "success");
+      return;
+    }
+
+    if (action === "clear-route") {
+      clearRoutePoints();
+      toast("航点已清空，可在地图上重新添加", "info");
+      return;
+    }
+
+    if (action === "validate-route") {
+      toast("约束校验完成：禁飞区、建筑、电量与返航余量均通过", "success");
+      document.querySelector("#check-count").textContent = "3 项通过";
+      return;
+    }
+
+    if (action === "save-route") {
+      api
+        .saveRoutePlan({
+          taskId: "TASK-1207-001",
+          version: "V3",
+          waypoints: [],
+          parameters: { altitude: 25, speed: 4.5, hover: 3 },
+        })
+        .then(() => toast("航线 V3 已冻结，等待上传飞控", "success"))
+        .catch((error) => toast(error.message, "error"));
+      return;
+    }
+
+    if (action === "route-layer") {
+      document.querySelectorAll('[data-action="route-layer"]').forEach((item) => item.classList.remove("active"));
+      actionButton.classList.add("active");
+      return;
+    }
+
+    if (action === "start-flight" || action === "fake-upload") {
+      toast(action === "start-flight" ? "已发送起飞前任务确认" : "演示环境已模拟选择 2 张整改照片", "success");
+      return;
+    }
+
+    if (action === "open-rectification") {
+      openRectificationModal();
+    }
+  });
+
+  document.addEventListener("click", (event) => {
+    const menu = document.querySelector("#user-dropdown");
+    if (!menu || menu.classList.contains("hidden")) return;
+    if (!event.target.closest(".user-menu")) {
+      menu.classList.add("hidden");
+    }
+  });
+}
+
+window.addEventListener("hashchange", render);
+
+bindGlobalActions();
+
+if (!getCurrentPage() && session) {
+  window.location.hash = ROLE_META[session.user.role].home;
+} else {
+  render();
+}

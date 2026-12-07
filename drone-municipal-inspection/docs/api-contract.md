@@ -1,0 +1,562 @@
+# 空巡城安前端接口契约
+
+版本：v0.1  
+基础路径：`/api`  
+认证方式：HttpOnly Cookie Session 或 Bearer Token。前端当前使用本地 Mock，正式接入时由后端统一签发。
+
+## 1. 通用约定
+
+### 统一响应
+
+成功：
+
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": {}
+}
+```
+
+失败：
+
+```json
+{
+  "code": 40001,
+  "message": "错误原因",
+  "requestId": "request-id"
+}
+```
+
+### 优先级枚举
+
+```text
+S0  高风险紧急
+S1  较高优先级
+S2  计划性维护
+S3  常态化治理
+```
+
+### 身份枚举
+
+```text
+leader       管理领导
+operations   业务运营
+field        现场执行
+```
+
+### 空间数据类型
+
+```json
+{
+  "type": "Feature",
+  "geometry": {
+    "type": "Point | LineString | Polygon",
+    "coordinates": []
+  },
+  "properties": {
+    "coordinateSystem": "WGS84",
+    "displayCoordinateSystem": "GCJ02"
+  }
+}
+```
+
+---
+
+## 2. 登录与账户
+
+### `GET /api/auth/captcha`
+
+签发图形验证码。
+
+响应：
+
+```json
+{
+  "code": 0,
+  "data": {
+    "captchaId": "captcha-uuid",
+    "imageBase64": "data:image/png;base64,...",
+    "expiresIn": 120
+  }
+}
+```
+
+要求：
+
+- 每次进入登录页都重新获取；
+- 登录失败、验证码过期、退出登录后旧验证码失效；
+- 验证码不能由前端自行生成或校验。
+
+### `POST /api/auth/login`
+
+请求：
+
+```json
+{
+  "username": "leader",
+  "password": "Leader1",
+  "role": "leader",
+  "captchaId": "captcha-uuid",
+  "captchaCode": "A8K2"
+}
+```
+
+响应：
+
+```json
+{
+  "code": 0,
+  "data": {
+    "token": "token",
+    "user": {
+      "id": "user-id",
+      "username": "leader",
+      "name": "林主任",
+      "role": "leader",
+      "roleLabel": "管理领导",
+      "department": "城市运行管理中心"
+    }
+  }
+}
+```
+
+校验：
+
+- 密码不少于 6 位；
+- 必须同时包含英文字母和数字；
+- 只允许英文字母和数字；
+- 账号身份必须与所选登录身份一致。
+
+### `POST /api/auth/logout`
+
+注销会话并使验证码、Token 和登录状态失效。
+
+### `GET /api/auth/me`
+
+返回当前用户、角色、部门、权限集合。
+
+### `PUT /api/account/password`
+
+请求：
+
+```json
+{
+  "currentPassword": "Leader1",
+  "newPassword": "Leader2026"
+}
+```
+
+服务端必须再次执行同样的密码规则校验。
+
+---
+
+## 3. 管理领导
+
+### `GET /api/leader/dashboard`
+
+返回：
+
+- 今日任务、S0/S1 未闭环、超期工单、闭环率；
+- S0-S3 数量与时限说明；
+- 高风险事项；
+- 部门处置负荷；
+- 闭环卡点。
+
+### `GET /api/leader/risks?priority=S0&status=open&page=1`
+
+返回高风险事项分页列表。每项至少包含：
+
+```json
+{
+  "id": "EVT-1207-001",
+  "title": "学苑路消防通道被临时设施占用",
+  "priority": "S0",
+  "status": "待部门整改",
+  "department": "城管",
+  "deadlineAt": "2026-12-07T14:30:00+08:00",
+  "remainingSeconds": 2520
+}
+```
+
+### `POST /api/leader/risks/{eventId}/urge`
+
+催办风险事件，写入审计日志。
+
+### `GET /api/leader/approvals?status=pending`
+
+返回重大事项审批列表。
+
+### `POST /api/leader/approvals/{approvalId}/approve`
+
+### `POST /api/leader/approvals/{approvalId}/reject`
+
+请求：
+
+```json
+{
+  "comment": "审批意见"
+}
+```
+
+### `GET /api/leader/performance?from=2026-12-01&to=2026-12-07`
+
+返回闭环率、超期率、平均闭环时长、复检成功率和分阶段时延。
+
+---
+
+## 4. ROI 与巡检规则
+
+### `GET /api/rois`
+
+查询参数：
+
+```text
+keyword, category, priority, region, type, page, pageSize
+```
+
+### `POST /api/rois`
+
+请求：
+
+```json
+{
+  "name": "学苑路西侧消防通道",
+  "type": "polygon",
+  "category": "消防通道",
+  "priority": "S0",
+  "region": "学苑片区",
+  "geometry": {},
+  "requirement": "确认车辆、杂物和临时设施是否占用",
+  "ruleId": "rule-fire-lane"
+}
+```
+
+### `PUT /api/rois/{roiId}`
+
+### `DELETE /api/rois/{roiId}`
+
+已产生事件的 ROI 不允许物理删除，只允许停用并保留历史版本。
+
+### `GET /api/inspection-rules`
+
+### `POST /api/inspection-rules`
+
+规则字段：
+
+- 周期；
+- 外部事件触发条件；
+- 风险时段；
+- 风险等级；
+- 拍摄要求；
+- 责任部门；
+- 复核要求；
+- 复检要求。
+
+---
+
+## 5. 巡检任务
+
+### `GET /api/tasks`
+
+查询参数：
+
+```text
+priority, status, source, region, ownerId, keyword, page, pageSize
+```
+
+### `POST /api/tasks`
+
+请求：
+
+```json
+{
+  "title": "暴雨预警排水口核验",
+  "priority": "S1",
+  "type": "ALERT_TRIGGERED",
+  "source": "暴雨黄色预警",
+  "region": "东门 / 南门",
+  "deadlineAt": "2026-12-07T15:40:00+08:00",
+  "requirement": "侧俯视拍摄，包含雨水箅子及周边积水",
+  "roiIds": ["ROI-DRAIN-03", "ROI-DRAIN-04"],
+  "responsibleDepartmentId": "dept-drainage"
+}
+```
+
+### `POST /api/tasks/{taskId}/dispatch`
+
+将 ROI 任务下发给现场执行人员。航线不在该接口中提交。
+
+### `GET /api/tasks/{taskId}`
+
+返回任务、ROI、规则、时限、附件和状态时间线。
+
+### `PATCH /api/tasks/{taskId}/status`
+
+```json
+{
+  "status": "PENDING_ROUTE_DESIGN",
+  "comment": "飞手已接收"
+}
+```
+
+---
+
+## 6. 事件与复核
+
+### `GET /api/events`
+
+查询参数：
+
+```text
+priority, status, category, region, source, from, to, page, pageSize
+```
+
+### `GET /api/events/{eventId}`
+
+返回：
+
+- 原始图片与检测框；
+- 模型置信度；
+- 外部告警；
+- 位置与坐标系统；
+- 同设施历史事件；
+- 复核、工单和复检链；
+- 完整时间线。
+
+### `POST /api/events/{eventId}/review`
+
+请求：
+
+```json
+{
+  "decision": "CONFIRM | REJECT | MANUAL_REVIEW",
+  "note": "复核意见"
+}
+```
+
+### `POST /api/events/{eventId}/severity`
+
+调整优先级时必须填写原因，并写入审计日志。
+
+---
+
+## 7. 工单
+
+### `GET /api/work-orders`
+
+### `POST /api/work-orders`
+
+请求：
+
+```json
+{
+  "eventId": "EVT-1207-001",
+  "priority": "S0",
+  "departmentId": "dept-urban-management",
+  "deadlineAt": "2026-12-07T16:00:00+08:00",
+  "requirement": "清理车辆、杂物或临时设施，恢复消防通道净宽"
+}
+```
+
+### `POST /api/work-orders/{workOrderId}/accept`
+
+### `POST /api/work-orders/{workOrderId}/rectification`
+
+请求：
+
+```json
+{
+  "note": "临时设施已移除，现场恢复畅通",
+  "evidenceFileIds": ["file-1", "file-2"]
+}
+```
+
+提交成功后，服务端必须自动创建复检任务。
+
+### `POST /api/work-orders/{workOrderId}/return`
+
+退回整改，并保留上一轮证据和审核意见。
+
+### `POST /api/work-orders/{workOrderId}/close`
+
+---
+
+## 8. 复检与验收
+
+### `GET /api/verification-tasks`
+
+### `POST /api/verification-tasks`
+
+请求：
+
+```json
+{
+  "workOrderId": "WO-1207-001",
+  "originalEventId": "EVT-1207-001",
+  "roiSnapshot": {},
+  "originalPose": {
+    "altitudeM": 18,
+    "pitchDeg": -75,
+    "gimbalYawDeg": 32,
+    "fovDeg": 73
+  }
+}
+```
+
+复检 ROI 和原视角由系统继承，不允许普通业务人员修改。
+
+### `POST /api/verification-tasks/{verificationId}/accept`
+
+请求：
+
+```json
+{
+  "decision": "PASS | RETURN",
+  "comment": "验收意见",
+  "beforeAfterComparable": true
+}
+```
+
+---
+
+## 9. 现场执行
+
+### `GET /api/field/my-tasks`
+
+查询参数：
+
+```text
+kind=FLIGHT | VERIFICATION | RECTIFICATION
+priority
+status
+```
+
+### `GET /api/field/my-tasks/{taskId}`
+
+返回 ROI、业务要求、风险等级、截止时间、安全约束和原复检视角。
+
+### `POST /api/route-plans`
+
+请求：
+
+```json
+{
+  "taskId": "TASK-1207-001",
+  "baseVersionId": null,
+  "waypoints": [
+    {
+      "sequence": 1,
+      "longitude": 121.4737,
+      "latitude": 31.23042,
+      "altitudeM": 25,
+      "action": "TAKE_PHOTO",
+      "gimbalPitchDeg": -75,
+      "hoverSeconds": 3
+    }
+  ],
+  "sortieGroups": [],
+  "coordinateSystem": "WGS84",
+  "pilotConfirmed": true
+}
+```
+
+约束：
+
+- 航线由飞手创建；
+- 每次修改创建新版本；
+- 提交时进行禁飞区、围栏、建筑缓冲区、电量和返航余量校验；
+- 校验失败时禁止冻结和上传。
+
+### `POST /api/route-plans/{routePlanId}/validate`
+
+### `POST /api/route-plans/{routePlanId}/freeze`
+
+冻结后生成不可变版本。
+
+### `POST /api/sorties/{sortieId}/mission`
+
+将已冻结航线转换为 MAVLink 任务。后端须执行身份认证、消息白名单、版本和重放校验。
+
+### `GET /api/sorties/{sortieId}/telemetry`
+
+可使用 SSE 或 WebSocket 实时推送：
+
+- 位置；
+- 高度；
+- 速度；
+- 电量；
+- 当前航点；
+- 链路状态；
+- 拍照状态。
+
+### `POST /api/sorties/{sortieId}/abort`
+
+异常中止必须记录天气、设备、空域或安全原因。
+
+### `GET /api/sorties`
+
+返回执行记录、计划与实际轨迹、航线版本、照片和异常。
+
+---
+
+## 10. 文件与证据
+
+### `POST /api/files/evidence`
+
+使用 `multipart/form-data` 上传：
+
+- 原始航拍图片；
+- 整改照片；
+- 复检照片；
+- 检测掩码；
+- 飞行日志。
+
+响应：
+
+```json
+{
+  "fileId": "file-id",
+  "url": "signed-url",
+  "sha256": "hash",
+  "size": 102400,
+  "mimeType": "image/jpeg"
+}
+```
+
+---
+
+## 11. 审计与权限
+
+所有写操作都要记录：
+
+- 操作人；
+- 身份；
+- 操作时间；
+- 业务对象 ID；
+- 修改前后值；
+- 备注；
+- IP 与设备信息。
+
+建议接口：
+
+```text
+GET  /api/audit-logs
+GET  /api/users
+GET  /api/roles
+GET  /api/departments
+GET  /api/devices
+GET  /api/map-layers
+```
+
+---
+
+## 12. 前端接入点
+
+前端接口封装位于：
+
+```text
+frontend/src/api.js
+```
+
+将 `USE_MOCK` 改为 `false` 后，按照本文件实现接口即可切换。
