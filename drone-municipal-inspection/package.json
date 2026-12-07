@@ -5,6 +5,7 @@
   "type": "module",
   "description": "空巡城安无人机市政巡检与闭环处置平台前端原型",
   "scripts": {
-    "start": "node server.mjs"
+    "start": "node server.mjs",
+    "accounts:init": "node scripts/create-demo-accounts.mjs"
   }
 }

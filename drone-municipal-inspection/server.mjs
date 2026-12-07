@@ -101,22 +101,22 @@ async function loadUsers() {
 
   const seedDefinitions = [
     {
-      username: "leader",
-      password: "Leader1",
+      username: "manager01",
+      password: "Manager01",
       name: "林主任",
       department: "城市运行管理中心",
       role: "leader",
     },
     {
-      username: "ops",
-      password: "Ops123",
+      username: "operator01",
+      password: "Operator01",
       name: "周运营",
       department: "市政巡检运营组",
       role: "operations",
     },
     {
-      username: "field",
-      password: "Field1",
+      username: "field01",
+      password: "Field01",
       name: "王飞手",
       department: "现场执行组",
       role: "field",

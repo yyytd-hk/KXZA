@@ -97,8 +97,8 @@ field        现场执行
 
 ```json
 {
-  "username": "leader",
-  "password": "Leader1",
+  "username": "manager01",
+  "password": "Manager01",
   "role": "leader",
   "captchaId": "captcha-uuid",
   "captchaCode": "A8K2"
@@ -192,8 +192,8 @@ field        现场执行
 
 ```json
 {
-  "currentPassword": "Leader1",
-  "newPassword": "Leader2026"
+  "currentPassword": "Manager01",
+  "newPassword": "Manager2026"
 }
 ```
 

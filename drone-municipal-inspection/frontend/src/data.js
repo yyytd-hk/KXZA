@@ -32,8 +32,8 @@ export const ROLE_META = {
     label: "管理领导",
     title: "治理领导",
     description: "风险、督办、审批与结果",
-    username: "leader",
-    defaultPassword: "Leader1",
+    username: "manager01",
+    defaultPassword: "Manager01",
     home: "leader-dashboard",
     nav: [
       { id: "leader-dashboard", label: "治理驾驶舱", icon: "驾" },
@@ -48,8 +48,8 @@ export const ROLE_META = {
     label: "业务运营",
     title: "业务运营",
     description: "ROI、任务、复核与闭环",
-    username: "ops",
-    defaultPassword: "Ops123",
+    username: "operator01",
+    defaultPassword: "Operator01",
     home: "ops-dashboard",
     nav: [
       { id: "ops-dashboard", label: "运营工作台", icon: "台" },
@@ -67,8 +67,8 @@ export const ROLE_META = {
     label: "现场执行",
     title: "现场执行",
     description: "飞行、复检与整改任务",
-    username: "field",
-    defaultPassword: "Field1",
+    username: "field01",
+    defaultPassword: "Field01",
     home: "field-tasks",
     nav: [
       { id: "field-tasks", label: "我的任务", icon: "任" },

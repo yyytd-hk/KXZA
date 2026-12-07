@@ -15,9 +15,15 @@
 
 | 身份 | 账号 | 密码 | 登录后首页 |
 |---|---|---|---|
-| 管理领导 | `leader` | `Leader1` | 治理驾驶舱 |
-| 业务运营 | `ops` | `Ops123` | 运营工作台 |
-| 现场执行 | `field` | `Field1` | 我的任务 |
+| 管理领导 | `manager01` | `Manager01` | 治理驾驶舱 |
+| 业务运营 | `operator01` | `Operator01` | 运营工作台 |
+| 现场执行 | `field01` | `Field01` | 我的任务 |
+
+可重复初始化这三组演示账号：
+
+```powershell
+D:\node\node.exe .\scripts\create-demo-accounts.mjs
+```
 
 密码规则：不少于 6 位，必须同时包含英文字母和数字，只允许英文字母和数字。
 

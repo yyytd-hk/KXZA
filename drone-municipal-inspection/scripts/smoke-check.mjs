@@ -81,8 +81,8 @@ const apiChecks = {};
 {
   const captcha = await getCaptcha();
   const login = await postJson("/api/auth/login", {
-    username: "leader",
-    password: "Leader1",
+    username: "manager01",
+    password: "Manager01",
     role: "leader",
     captchaId: captcha.captchaId,
     captchaCode: captcha.code,
@@ -267,7 +267,10 @@ try {
     authModes: [...document.querySelectorAll("[data-auth-mode]")].map((item) => item.textContent.trim()),
     captchaLoaded: Boolean(document.querySelector("#captcha-image")?.src.startsWith("data:image/svg+xml")),
     captchaId: document.querySelector("#captcha-image")?.dataset.captchaId || "",
-    passwordPlaceholder: document.querySelector("#password")?.placeholder || ""
+    passwordPlaceholder: document.querySelector("#password")?.placeholder || "",
+    rightHeadingSize: getComputedStyle(document.querySelector(".login-form-head h2")).fontSize,
+    rightLabelSize: getComputedStyle(document.querySelector(".form-field > label")).fontSize,
+    rightInputSize: getComputedStyle(document.querySelector("#username")).fontSize
   })`);
   if (loginChecks.roles.length !== 3) throw new Error("Expected 3 login identities.");
   if (!loginChecks.authModes.includes("登录") || !loginChecks.authModes.includes("注册")) {
@@ -275,6 +278,13 @@ try {
   }
   if (!loginChecks.captchaLoaded || !loginChecks.captchaId) {
     throw new Error("Server captcha image was not rendered.");
+  }
+  if (
+    loginChecks.rightHeadingSize !== "60px" ||
+    loginChecks.rightLabelSize !== "22px" ||
+    loginChecks.rightInputSize !== "21px"
+  ) {
+    throw new Error(`Right-panel font scale is incorrect: ${JSON.stringify(loginChecks)}`);
   }
   await screenshot("01-login.png");
 
@@ -340,7 +350,7 @@ try {
         .map((match) => match[1])
         .join("");
       const wrongCode = (code[0] === "A" ? "B" : "A") + code.slice(1);
-      document.querySelector("#password").value = "Leader1";
+      document.querySelector("#password").value = "Manager01";
       document.querySelector("#captcha-input").value = wrongCode;
       document.querySelector("#auth-form").requestSubmit();
     })()
@@ -360,7 +370,7 @@ try {
       const code = [...svg.matchAll(/<text[^>]*>([^<])<\\/text>/g)]
         .map((match) => match[1])
         .join("");
-      document.querySelector("#password").value = "Leader1";
+      document.querySelector("#password").value = "Manager01";
       document.querySelector("#captcha-input").value = code;
       document.querySelector("#auth-form").requestSubmit();
     })()
@@ -386,7 +396,7 @@ try {
   }
   await screenshot("02-leader-dashboard.png");
 
-  await browserLogin("operations", "ops", "Ops123", "ops-dashboard");
+  await browserLogin("operations", "operator01", "Operator01", "ops-dashboard");
   const opsChecks = await evaluate(`({
     title: document.title,
     hasRoi: document.body.innerText.includes("ROI"),
@@ -398,7 +408,7 @@ try {
   }
   await screenshot("03-operations-dashboard.png");
 
-  await browserLogin("field", "field", "Field1", "field-route");
+  await browserLogin("field", "field01", "Field01", "field-route");
   const fieldChecks = await evaluate(`({
     title: document.title,
     hasWorkbench: Boolean(document.querySelector(".route-workbench")),
@@ -424,9 +434,9 @@ try {
   };
   for (const [role, pagesToCheck] of Object.entries(pageSets)) {
     if (role === "operations") {
-      await browserLogin("operations", "ops", "Ops123", "ops-dashboard");
+      await browserLogin("operations", "operator01", "Operator01", "ops-dashboard");
     } else {
-      await browserLogin("field", "field", "Field1", "field-tasks");
+      await browserLogin("field", "field01", "Field01", "field-tasks");
     }
     for (const page of pagesToCheck) {
       await evaluate(`location.hash = ${JSON.stringify(page)}`);

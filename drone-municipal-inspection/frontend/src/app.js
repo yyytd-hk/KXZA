@@ -225,7 +225,7 @@ function renderLogin(errorMessage = "") {
               ? `
                 <div class="demo-credentials">
                   <strong>演示账号：</strong>
-                  管理领导 <b>leader / Leader1</b> · 业务运营 <b>ops / Ops123</b> · 现场执行 <b>field / Field1</b>
+                  管理领导 <b>manager01 / Manager01</b> · 业务运营 <b>operator01 / Operator01</b> · 现场执行 <b>field01 / Field01</b>
                 </div>
               `
               : `
