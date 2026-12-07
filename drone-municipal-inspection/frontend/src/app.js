@@ -20,7 +20,9 @@ const SESSION_KEY = "kxza.session";
 
 let session = loadSession();
 let selectedRole = "leader";
-let captchaText = "";
+let selectedRegisterRole = "field";
+let authMode = "login";
+let captchaId = "";
 
 function loadSession() {
   try {
@@ -65,76 +67,37 @@ function getPageTitle(role, pageId) {
   return ROLE_META[role]?.nav.find((item) => item.id === pageId)?.label || "工作台";
 }
 
-function randomCaptchaCode(length = 4) {
-  const alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
-  const cryptoObject = window.crypto;
-  const values = new Uint32Array(length);
-  cryptoObject.getRandomValues(values);
-  return Array.from(values, (value) => alphabet[value % alphabet.length]).join("");
-}
+async function refreshCaptcha() {
+  const image = document.querySelector("#captcha-image");
+  const refreshButton = document.querySelector("#captcha-refresh");
+  if (!image || !refreshButton) return;
 
-function drawCaptcha(canvas, code) {
-  const dpr = Math.max(1, window.devicePixelRatio || 1);
-  const width = 150;
-  const height = 48;
-  canvas.width = width * dpr;
-  canvas.height = height * dpr;
-  const ctx = canvas.getContext("2d");
-  ctx.scale(dpr, dpr);
-  ctx.clearRect(0, 0, width, height);
-
-  const gradient = ctx.createLinearGradient(0, 0, width, height);
-  gradient.addColorStop(0, "#e8f6ff");
-  gradient.addColorStop(0.5, "#f7fbff");
-  gradient.addColorStop(1, "#def2ff");
-  ctx.fillStyle = gradient;
-  ctx.fillRect(0, 0, width, height);
-
-  for (let i = 0; i < 6; i += 1) {
-    ctx.beginPath();
-    ctx.strokeStyle = `rgba(${40 + i * 9}, ${111 + i * 5}, ${174 + i * 4}, .22)`;
-    ctx.lineWidth = 1;
-    ctx.moveTo(Math.random() * width, Math.random() * height);
-    ctx.bezierCurveTo(
-      Math.random() * width,
-      Math.random() * height,
-      Math.random() * width,
-      Math.random() * height,
-      Math.random() * width,
-      Math.random() * height,
+  refreshButton.disabled = true;
+  image.classList.add("loading");
+  try {
+    const result = await api.getCaptcha();
+    captchaId = result.captchaId;
+    image.src = result.imageDataUri;
+    image.dataset.captchaId = result.captchaId;
+  } catch (error) {
+    image.replaceWith(
+      Object.assign(document.createElement("span"), {
+        className: "captcha-error",
+        textContent: "验证码加载失败，请点击刷新",
+      }),
     );
-    ctx.stroke();
+    toast(error.message, "error");
+  } finally {
+    image.classList.remove("loading");
+    refreshButton.disabled = false;
   }
-
-  const colors = ["#0f4f96", "#1769e0", "#1a76bb", "#0b6c86"];
-  [...code].forEach((character, index) => {
-    ctx.save();
-    const x = 23 + index * 31;
-    const y = 32 + (Math.random() - 0.5) * 7;
-    ctx.translate(x, y);
-    ctx.rotate((Math.random() - 0.5) * 0.34);
-    ctx.font = `800 ${21 + Math.floor(Math.random() * 5)}px "Microsoft YaHei", sans-serif`;
-    ctx.fillStyle = colors[index % colors.length];
-    ctx.fillText(character, 0, 0);
-    ctx.restore();
-  });
-
-  for (let i = 0; i < 28; i += 1) {
-    ctx.beginPath();
-    ctx.fillStyle = `rgba(35, 106, 170, ${0.08 + Math.random() * 0.15})`;
-    ctx.arc(Math.random() * width, Math.random() * height, Math.random() * 1.4, 0, Math.PI * 2);
-    ctx.fill();
-  }
-}
-
-function refreshCaptcha() {
-  captchaText = randomCaptchaCode();
-  const canvas = document.querySelector("#captcha-canvas");
-  if (canvas) drawCaptcha(canvas, captchaText);
 }
 
 function renderLogin(errorMessage = "") {
-  const role = ROLE_META[selectedRole];
+  const availableRoleKeys =
+    authMode === "login" ? ["leader", "operations", "field"] : ["operations", "field"];
+  const activeRoleKey = authMode === "login" ? selectedRole : selectedRegisterRole;
+  const role = ROLE_META[activeRoleKey];
   document.title = "登录｜空巡城安";
   app.innerHTML = `
     <main class="login-page">
@@ -164,18 +127,24 @@ function renderLogin(errorMessage = "") {
         </div>
       </section>
 
-      <section class="login-form-panel">
+      <section class="login-form-panel ${authMode === "register" ? "register-mode" : ""}">
         <div class="login-form-wrap">
           <header class="login-form-head">
-            <h2>选择身份并登录</h2>
-            <p>三个身份拥有不同导航和任务路径；演示账号可直接验证完整闭环。</p>
+            <h2>${authMode === "login" ? "登录空巡城安" : "创建平台账户"}</h2>
+            <p>${authMode === "login" ? "三个身份拥有不同导航和任务路径；已验证账号可直接进入工作台。" : "自主注册面向业务运营和现场执行；管理领导账号由系统管理员创建。"}</p>
           </header>
 
-          <div class="role-selector" role="radiogroup" aria-label="选择登录身份">
-            ${Object.values(ROLE_META)
+          <div class="auth-mode-switch" role="tablist" aria-label="登录或注册">
+            <button class="auth-mode-btn ${authMode === "login" ? "active" : ""}" type="button" data-auth-mode="login">登录</button>
+            <button class="auth-mode-btn ${authMode === "register" ? "active" : ""}" type="button" data-auth-mode="register">注册</button>
+          </div>
+
+          <div class="role-selector ${authMode === "register" ? "two" : ""}" role="radiogroup" aria-label="${authMode === "login" ? "选择登录身份" : "选择注册身份"}">
+            ${availableRoleKeys
+              .map((roleKey) => ROLE_META[roleKey])
               .map(
                 (item) => `
-                  <button class="role-choice ${item.key === selectedRole ? "active" : ""}" type="button" data-login-role="${item.key}" role="radio" aria-checked="${item.key === selectedRole}">
+                  <button class="role-choice ${item.key === activeRoleKey ? "active" : ""}" type="button" data-login-role="${item.key}" role="radio" aria-checked="${item.key === activeRoleKey}">
                     <span class="role-choice-icon">${item.short}</span>
                     <strong>${item.label}</strong>
                     <span>${item.description}</span>
@@ -185,13 +154,33 @@ function renderLogin(errorMessage = "") {
               .join("")}
           </div>
 
-          <form id="login-form" class="login-form" novalidate>
+          <form id="auth-form" class="login-form" novalidate>
             ${errorMessage ? `<div class="form-error" role="alert">${escapeHtml(errorMessage)}</div>` : ""}
+            ${
+              authMode === "register"
+                ? `
+                  <div class="form-field">
+                    <label for="name">姓名</label>
+                    <div class="input-shell">
+                      <span class="input-icon">名</span>
+                      <input id="name" name="name" autocomplete="name" placeholder="请输入真实姓名" />
+                    </div>
+                  </div>
+                  <div class="form-field">
+                    <label for="department">所属部门</label>
+                    <div class="input-shell">
+                      <span class="input-icon">部</span>
+                      <input id="department" name="department" autocomplete="organization" placeholder="例如：现场执行组" />
+                    </div>
+                  </div>
+                `
+                : ""
+            }
             <div class="form-field">
               <label for="username">账号</label>
               <div class="input-shell">
                 <span class="input-icon">●</span>
-                <input id="username" name="username" autocomplete="username" placeholder="请输入演示账号" value="${escapeHtml(role.username)}" />
+                <input id="username" name="username" autocomplete="username" placeholder="${authMode === "login" ? "请输入账号" : "4-24 位字母、数字或下划线"}" value="${authMode === "login" ? escapeHtml(role.username) : ""}" />
               </div>
             </div>
             <div class="form-field">
@@ -199,9 +188,23 @@ function renderLogin(errorMessage = "") {
               <div class="input-shell">
                 <span class="input-icon">◇</span>
                 <input id="password" name="password" type="password" autocomplete="current-password" placeholder="英文字母 + 数字，不少于 6 位" />
-                <button class="password-toggle" type="button" data-action="toggle-password" aria-label="显示密码">显示</button>
+                <button class="password-toggle" type="button" data-password-toggle="password" aria-label="显示密码">显示</button>
               </div>
             </div>
+            ${
+              authMode === "register"
+                ? `
+                  <div class="form-field">
+                    <label for="confirm-password">确认密码</label>
+                    <div class="input-shell">
+                      <span class="input-icon">◇</span>
+                      <input id="confirm-password" name="confirmPassword" type="password" autocomplete="new-password" placeholder="请再次输入密码" />
+                      <button class="password-toggle" type="button" data-password-toggle="confirm-password" aria-label="显示确认密码">显示</button>
+                    </div>
+                  </div>
+                `
+                : ""
+            }
             <div class="form-field">
               <label for="captcha-input">图形验证码</label>
               <div class="captcha-row">
@@ -210,45 +213,67 @@ function renderLogin(errorMessage = "") {
                   <input id="captcha-input" name="captcha" autocomplete="off" maxlength="4" placeholder="输入右侧字符" />
                 </div>
                 <button class="captcha-box" id="captcha-refresh" type="button" aria-label="刷新图形验证码">
-                  <canvas id="captcha-canvas" width="150" height="48"></canvas>
+                  <img id="captcha-image" alt="图形验证码" />
                 </button>
               </div>
             </div>
-            <button class="primary-btn login-submit" type="submit">登 录</button>
+            <button class="primary-btn login-submit" type="submit">${authMode === "login" ? "登 录" : "注 册 并 登 录"}</button>
           </form>
 
-          <div class="demo-credentials">
-            <strong>演示账号：</strong>
-            管理领导 <b>leader / Leader1</b> · 业务运营 <b>ops / Ops123</b> · 现场执行 <b>field / Field1</b>
-          </div>
+          ${
+            authMode === "login"
+              ? `
+                <div class="demo-credentials">
+                  <strong>演示账号：</strong>
+                  管理领导 <b>leader / Leader1</b> · 业务运营 <b>ops / Ops123</b> · 现场执行 <b>field / Field1</b>
+                </div>
+              `
+              : `
+                <div class="demo-credentials">
+                  <strong>注册说明：</strong>
+                  账号 4-24 位，以英文字母开头；密码规则与服务端一致；注册成功后自动登录。
+                </div>
+              `
+          }
           <div class="login-footnote">
-            密码规则：${getPasswordRuleText()}。图形验证码每次进入登录页都会重新生成；正式环境由后端签发并校验。
+            密码规则：${getPasswordRuleText()}。图形验证码由本地认证服务签发、一次性使用，并在登录或注册失败后刷新。
           </div>
         </div>
       </section>
     </main>
   `;
 
-  refreshCaptcha();
+  void refreshCaptcha();
   bindLoginEvents();
 }
 
 function bindLoginEvents() {
-  document.querySelectorAll("[data-login-role]").forEach((button) => {
+  document.querySelectorAll("[data-auth-mode]").forEach((button) => {
     button.addEventListener("click", () => {
-      selectedRole = button.dataset.loginRole;
+      authMode = button.dataset.authMode;
       renderLogin();
     });
   });
 
-  document.querySelector("#captcha-refresh").addEventListener("click", refreshCaptcha);
-  document.querySelector('[data-action="toggle-password"]').addEventListener("click", (event) => {
-    const input = document.querySelector("#password");
-    input.type = input.type === "password" ? "text" : "password";
-    event.currentTarget.textContent = input.type === "password" ? "显示" : "隐藏";
+  document.querySelectorAll("[data-login-role]").forEach((button) => {
+    button.addEventListener("click", () => {
+      if (authMode === "login") selectedRole = button.dataset.loginRole;
+      else selectedRegisterRole = button.dataset.loginRole;
+      renderLogin();
+    });
   });
 
-  document.querySelector("#login-form").addEventListener("submit", async (event) => {
+  document.querySelector("#captcha-refresh").addEventListener("click", () => void refreshCaptcha());
+  document.querySelectorAll("[data-password-toggle]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const input = document.querySelector(`#${button.dataset.passwordToggle}`);
+      if (!input) return;
+      input.type = input.type === "password" ? "text" : "password";
+      button.textContent = input.type === "password" ? "显示" : "隐藏";
+    });
+  });
+
+  document.querySelector("#auth-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const { username: usernameInput, password: passwordInput, captcha: captchaInput } = form.elements;
@@ -257,24 +282,53 @@ function bindLoginEvents() {
     const captcha = captchaInput.value.trim().toUpperCase();
     const submit = form.querySelector('button[type="submit"]');
 
+    if (!username) {
+      renderLogin("请输入账号。");
+      return;
+    }
     if (!validatePassword(password)) {
       renderLogin(`密码不符合规则：${getPasswordRuleText()}`);
       document.querySelector("#username").value = username;
       return;
     }
-    if (captcha !== captchaText) {
-      renderLogin("图形验证码错误，请重新输入。");
+    if (!captcha) {
+      renderLogin("请输入图形验证码。");
       document.querySelector("#username").value = username;
       return;
     }
 
     submit.disabled = true;
-    submit.textContent = "登 录 中";
+    submit.textContent = authMode === "login" ? "登 录 中" : "注 册 中";
     try {
-      const result = await api.login({ username, password, role: selectedRole });
+      let result;
+      if (authMode === "login") {
+        result = await api.login({
+          username,
+          password,
+          role: selectedRole,
+          captchaId,
+          captchaCode: captcha,
+        });
+      } else {
+        const name = form.elements.name.value.trim();
+        const department = form.elements.department.value.trim();
+        const confirmPassword = form.elements.confirmPassword.value;
+        if (name.length < 2) throw new Error("请输入至少 2 个字符的姓名");
+        if (!department) throw new Error("请输入所属部门");
+        if (password !== confirmPassword) throw new Error("两次输入的密码不一致");
+        result = await api.register({
+          username,
+          name,
+          department,
+          password,
+          role: selectedRegisterRole,
+          captchaId,
+          captchaCode: captcha,
+        });
+      }
       saveSession(result);
       toast(`欢迎，${result.user.name}`, "success");
-      navigate(ROLE_META[selectedRole].home);
+      navigate(ROLE_META[result.user.role].home);
     } catch (error) {
       renderLogin(error.message);
       document.querySelector("#username").value = username;
@@ -352,6 +406,7 @@ function renderAppShell(pageId) {
                 <span class="user-copy"><strong>${escapeHtml(session.user.name)}</strong><span>${escapeHtml(session.user.department)}</span></span>
               </button>
               <div class="user-dropdown hidden" id="user-dropdown">
+                <button class="dropdown-item" data-action="edit-profile">个人资料</button>
                 <button class="dropdown-item" data-action="change-password">修改密码</button>
                 <button class="dropdown-item danger" data-action="logout">退出登录</button>
               </div>
@@ -435,6 +490,62 @@ function openPasswordModal() {
             });
             toast("密码修改成功，下次登录请使用新密码", "success");
             close();
+          } catch (requestError) {
+            error.textContent = requestError.message;
+            error.classList.remove("hidden");
+          }
+        });
+      },
+    },
+  );
+}
+
+function openProfileModal() {
+  openModal(
+    `
+      <div class="modal-head">
+        <h3>个人资料</h3>
+        <button class="icon-btn" type="button" data-modal-close aria-label="关闭">×</button>
+      </div>
+      <form id="profile-form">
+        <div class="modal-body">
+          <div class="form-grid">
+            <label>登录账号
+              <input value="${escapeHtml(session.user.username)}" disabled />
+            </label>
+            <label>姓名
+              <input name="name" value="${escapeHtml(session.user.name)}" required />
+            </label>
+            <label>所属部门
+              <input name="department" value="${escapeHtml(session.user.department)}" required />
+            </label>
+            <label>身份
+              <input value="${escapeHtml(session.user.roleLabel)}" disabled />
+            </label>
+            <div class="form-error hidden" id="profile-error"></div>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button class="ghost-btn" type="button" data-modal-close>取消</button>
+          <button class="primary-btn" type="submit">保存资料</button>
+        </div>
+      </form>
+    `,
+    {
+      onMount(root, close) {
+        const form = root.querySelector("#profile-form");
+        form.addEventListener("submit", async (event) => {
+          event.preventDefault();
+          const error = root.querySelector("#profile-error");
+          try {
+            const user = await api.updateProfile({
+              name: form.elements.name.value.trim(),
+              department: form.elements.department.value.trim(),
+            });
+            saveSession({ ...session, user });
+            close();
+            toast("个人资料已更新", "success");
+            render();
           } catch (requestError) {
             error.textContent = requestError.message;
             error.classList.remove("hidden");
@@ -639,7 +750,7 @@ async function reviewEvent(id, decision) {
 }
 
 function bindGlobalActions() {
-  document.addEventListener("click", (event) => {
+  document.addEventListener("click", async (event) => {
     const routeButton = event.target.closest("[data-route]");
     if (routeButton) {
       navigate(routeButton.dataset.route);
@@ -656,7 +767,7 @@ function bindGlobalActions() {
     const action = actionButton.dataset.action;
 
     if (action === "logout") {
-      api.logout();
+      await api.logout().catch(() => {});
       clearSession();
       toast("已安全退出", "info");
       window.location.hash = "";
@@ -666,6 +777,11 @@ function bindGlobalActions() {
 
     if (action === "change-password") {
       openPasswordModal();
+      return;
+    }
+
+    if (action === "edit-profile") {
+      openProfileModal();
       return;
     }
 
@@ -801,10 +917,26 @@ function bindGlobalActions() {
 
 window.addEventListener("hashchange", render);
 
-bindGlobalActions();
+async function bootstrap() {
+  bindGlobalActions();
 
-if (!getCurrentPage() && session) {
-  window.location.hash = ROLE_META[session.user.role].home;
-} else {
-  render();
+  if (!session) {
+    renderLogin();
+    return;
+  }
+
+  try {
+    const currentUser = await api.me();
+    saveSession({ ...session, user: currentUser });
+    if (!getCurrentPage()) {
+      window.location.hash = ROLE_META[currentUser.role].home;
+    } else {
+      render();
+    }
+  } catch {
+    clearSession();
+    renderLogin("登录状态已失效，请重新登录。");
+  }
 }
+
+void bootstrap();

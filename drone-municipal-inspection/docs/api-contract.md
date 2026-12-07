@@ -2,7 +2,7 @@
 
 版本：v0.1  
 基础路径：`/api`  
-认证方式：HttpOnly Cookie Session 或 Bearer Token。前端当前使用本地 Mock，正式接入时由后端统一签发。
+认证方式：HttpOnly Cookie Session。当前本地 Node.js 服务已实现认证与账户接口，业务数据仍使用前端 Mock。
 
 ## 1. 通用约定
 
@@ -67,7 +67,7 @@ field        现场执行
 
 ### `GET /api/auth/captcha`
 
-签发图形验证码。
+签发图形验证码。当前代码已实现。
 
 响应：
 
@@ -87,8 +87,11 @@ field        现场执行
 - 每次进入登录页都重新获取；
 - 登录失败、验证码过期、退出登录后旧验证码失效；
 - 验证码不能由前端自行生成或校验。
+- 验证码只允许使用一次。
 
 ### `POST /api/auth/login`
+
+当前代码已实现。
 
 请求：
 
@@ -128,15 +131,62 @@ field        现场执行
 - 只允许英文字母和数字；
 - 账号身份必须与所选登录身份一致。
 
+### `POST /api/auth/register`
+
+当前代码已实现。自主注册仅开放 `operations` 和 `field`。
+
+请求：
+
+```json
+{
+  "username": "field02",
+  "name": "李飞手",
+  "department": "现场执行二组",
+  "password": "Field02",
+  "role": "field",
+  "captchaId": "captcha-uuid",
+  "captchaCode": "A8K2"
+}
+```
+
+校验：
+
+- 账号以英文字母开头；
+- 账号仅允许英文字母、数字、下划线，长度 4-24 位；
+- 密码不少于 6 位，必须同时包含英文字母和数字；
+- 姓名长度 2-30 个字符；
+- 所属部门必填；
+- 管理领导角色不能自主注册；
+- 注册成功后直接建立登录会话。
+
 ### `POST /api/auth/logout`
 
-注销会话并使验证码、Token 和登录状态失效。
+当前代码已实现。注销会话并清除 HttpOnly Cookie。
 
 ### `GET /api/auth/me`
 
-返回当前用户、角色、部门、权限集合。
+当前代码已实现。返回当前用户、角色、部门，用于刷新页面后恢复和校验登录状态。
+
+### `GET /api/account/profile`
+
+当前代码已实现。返回当前账户资料。
+
+### `PATCH /api/account/profile`
+
+当前代码已实现。
+
+请求：
+
+```json
+{
+  "name": "李飞手",
+  "department": "现场执行二组"
+}
+```
 
 ### `PUT /api/account/password`
+
+当前代码已实现。
 
 请求：
 

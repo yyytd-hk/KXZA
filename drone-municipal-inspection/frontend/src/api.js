@@ -1,6 +1,5 @@
 import {
   APPROVALS,
-  DEMO_USERS,
   EVENTS,
   FLIGHT_RECORDS,
   FLIGHT_TASKS,
@@ -10,7 +9,6 @@ import {
   PRIORITY_META,
   RISKS,
   ROI_ITEMS,
-  ROLE_META,
   TASKS,
   WORK_ORDERS,
 } from "./data.js";
@@ -18,9 +16,11 @@ import {
 export const API_ENDPOINTS = {
   captcha: "/api/auth/captcha",
   login: "/api/auth/login",
+  register: "/api/auth/register",
   logout: "/api/auth/logout",
   me: "/api/auth/me",
   changePassword: "/api/account/password",
+  profile: "/api/account/profile",
   leaderDashboard: "/api/leader/dashboard",
   leaderRisks: "/api/leader/risks",
   leaderApprovals: "/api/leader/approvals",
@@ -37,9 +37,8 @@ export const API_ENDPOINTS = {
   uploadEvidence: "/api/files/evidence",
 };
 
-const USE_MOCK = true;
-const API_BASE_URL = "http://127.0.0.1:3000";
-const PASSWORD_PREFIX = "kxza.password.";
+const USE_DOMAIN_MOCK = true;
+const API_BASE_URL = "";
 
 export const PASSWORD_PATTERN = /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{6,}$/;
 
@@ -55,15 +54,6 @@ function delay(ms = 180) {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
-function getStoredPassword(user) {
-  const stored = window.localStorage.getItem(`${PASSWORD_PREFIX}${user.username}`);
-  return stored || user.password;
-}
-
-function storePassword(username, password) {
-  window.localStorage.setItem(`${PASSWORD_PREFIX}${username}`, password);
-}
-
 async function request(path, options = {}) {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     credentials: "include",
@@ -74,82 +64,67 @@ async function request(path, options = {}) {
     ...options,
   });
 
-  if (!response.ok) {
-    const payload = await response.json().catch(() => ({}));
+  const payload = await response.json().catch(() => ({}));
+
+  if (!response.ok || payload.code !== 0) {
     throw new Error(payload.message || `请求失败：${response.status}`);
   }
 
-  return response.status === 204 ? null : response.json();
+  return payload.data ?? null;
 }
 
 export const api = {
-  mode: USE_MOCK ? "mock" : "http",
+  mode: USE_DOMAIN_MOCK ? "auth-http-domain-mock" : "http",
 
-  async login({ username, password, role }) {
-    await delay(260);
-    if (USE_MOCK) {
-      const user = Object.values(DEMO_USERS).find(
-        (item) => item.username === username.trim() && item.role === role,
-      );
-      if (!user) {
-        throw new Error("账号与所选身份不匹配，请检查后重试");
-      }
-      if (getStoredPassword(user) !== password) {
-        throw new Error("账号或密码错误");
-      }
+  async getCaptcha() {
+    return request(API_ENDPOINTS.captcha, { cache: "no-store" });
+  },
 
-      return {
-        token: `mock-${role}-${Date.now()}`,
-        user: {
-          username: user.username,
-          name: user.name,
-          department: user.department,
-          role: user.role,
-          roleLabel: ROLE_META[user.role].label,
-        },
-      };
-    }
-
+  async login({ username, password, role, captchaId, captchaCode }) {
     return request(API_ENDPOINTS.login, {
       method: "POST",
-      body: JSON.stringify({ username, password, role }),
+      body: JSON.stringify({ username, password, role, captchaId, captchaCode }),
+    });
+  },
+
+  async register({ username, name, department, password, role, captchaId, captchaCode }) {
+    return request(API_ENDPOINTS.register, {
+      method: "POST",
+      body: JSON.stringify({
+        username,
+        name,
+        department,
+        password,
+        role,
+        captchaId,
+        captchaCode,
+      }),
     });
   },
 
   async logout() {
-    if (USE_MOCK) {
-      await delay(80);
-      return null;
-    }
     return request(API_ENDPOINTS.logout, { method: "POST" });
   },
 
   async me() {
-    if (USE_MOCK) {
-      return null;
-    }
     return request(API_ENDPOINTS.me);
   },
 
   async changePassword({ username, currentPassword, newPassword }) {
-    await delay(220);
-    const user = Object.values(DEMO_USERS).find((item) => item.username === username);
-    if (!user) {
-      throw new Error("账号不存在");
-    }
-    if (getStoredPassword(user) !== currentPassword) {
-      throw new Error("当前密码不正确");
-    }
-    if (!validatePassword(newPassword)) {
-      throw new Error(`新密码不符合规则：${getPasswordRuleText()}`);
-    }
-    if (USE_MOCK) {
-      storePassword(username, newPassword);
-      return { success: true };
-    }
     return request(API_ENDPOINTS.changePassword, {
       method: "PUT",
       body: JSON.stringify({ currentPassword, newPassword }),
+    });
+  },
+
+  async getProfile() {
+    return request(API_ENDPOINTS.profile);
+  },
+
+  async updateProfile({ name, department }) {
+    return request(API_ENDPOINTS.profile, {
+      method: "PATCH",
+      body: JSON.stringify({ name, department }),
     });
   },
 

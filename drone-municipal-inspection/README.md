@@ -6,8 +6,8 @@
 
 - 原生 HTML / CSS / JavaScript ES Modules
 - 无第三方依赖、无 npm 下载、无构建步骤
-- 本地 Node.js 静态服务
-- 本地 Mock 数据，接口契约已独立预留
+- 本地 Node.js 静态服务与认证服务
+- 本地认证用户库，业务数据当前使用 Mock
 - 蓝白治理视觉，桌面端优先
 - 支持高德地图适配层预留，当前使用离线演示地图
 
@@ -22,6 +22,16 @@
 密码规则：不少于 6 位，必须同时包含英文字母和数字，只允许英文字母和数字。
 
 每次进入登录页、刷新验证码或登录失败后，图形验证码都会重新生成。
+
+首屏提供“登录 / 注册”切换。自主注册开放业务运营和现场执行身份；管理领导账号由系统管理员创建，避免高风险角色任意注册。
+
+用户数据保存在 D 盘：
+
+```text
+data/users.json
+```
+
+密码使用随机盐 + `scrypt` 哈希存储，不保存明文；认证会话使用 HttpOnly Cookie。
 
 ## 本地启动
 
@@ -84,6 +94,8 @@ drone-municipal-inspection/
 ├─ docs/
 │  ├─ api-contract.md
 │  └─ design-notes.md
+├─ data/                        # 运行时自动生成，已加入 .gitignore
+│  └─ users.json                # scrypt 哈希后的本地演示用户
 ├─ scripts/
 │  └─ create-shortcut.ps1
 ├─ server.mjs
@@ -133,12 +145,21 @@ drone-municipal-inspection/
 
 ## 后端接入
 
-当前 `frontend/src/api.js` 中 `USE_MOCK = true`。后端完成后：
+当前认证与账户接口已由 `server.mjs` 实现：
 
-1. 将 `USE_MOCK` 改为 `false`。
-2. 调整 `API_BASE_URL`。
-3. 按 `docs/api-contract.md` 实现接口。
-4. 将图形验证码改为后端签发和校验。
+- 图形验证码签发与一次性校验；
+- 注册；
+- 登录；
+- 会话校验；
+- 退出登录；
+- 个人资料读取与修改；
+- 修改密码。
+
+业务数据（任务、事件、工单等）当前仍使用前端 Mock。后端完成后：
+
+1. 将 `frontend/src/api.js` 中 `USE_DOMAIN_MOCK` 改为 `false`。
+2. 按 `docs/api-contract.md` 实现业务接口。
+3. 将本地用户库替换为正式数据库与权限系统。
 
 ## 高德地图接入预留
 
@@ -164,4 +185,4 @@ frontend/src/map-adapter.js
 http://127.0.0.1:4173/api/health
 ```
 
-该地址返回前端静态服务状态。其他 `/api/*` 路径目前返回 `501`，用于提醒后端接口尚未接入。
+该地址返回前端静态服务、本地认证和用户数量状态。认证与账户以外的业务 `/api/*` 路径目前返回 `501`，用于提醒对应业务接口尚未接入。

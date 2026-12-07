@@ -289,6 +289,26 @@ svg {
     rgba(255, 255, 255, 0.94);
 }
 
+.login-form-panel.register-mode {
+  justify-content: flex-start;
+  max-height: 100vh;
+  overflow-y: auto;
+  padding-top: 34px;
+  padding-bottom: 34px;
+}
+
+.login-form-panel.register-mode .login-form-head {
+  margin-bottom: 20px;
+}
+
+.login-form-panel.register-mode .login-form {
+  gap: 11px;
+}
+
+.login-form-panel.register-mode .demo-credentials {
+  margin-top: 13px;
+}
+
 .login-form-wrap {
   width: min(540px, 100%);
   margin: 0 auto;
@@ -312,11 +332,42 @@ svg {
   line-height: 1.7;
 }
 
+.auth-mode-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  padding: 5px;
+  margin-bottom: 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #f3f9ff;
+}
+
+.auth-mode-btn {
+  min-height: 39px;
+  border-radius: 9px;
+  color: var(--muted);
+  background: transparent;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.auth-mode-btn.active {
+  color: var(--blue-700);
+  background: white;
+  box-shadow: 0 5px 14px rgba(31, 94, 160, 0.1);
+}
+
 .role-selector {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
   margin-bottom: 24px;
+}
+
+.role-selector.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .role-choice {
@@ -467,10 +518,24 @@ svg {
   cursor: pointer;
 }
 
-.captcha-box canvas {
+.captcha-box canvas,
+.captcha-box img {
   width: 100%;
   height: 100%;
   display: block;
+  object-fit: cover;
+}
+
+.captcha-box img.loading {
+  opacity: 0.35;
+}
+
+.captcha-error {
+  min-height: 48px;
+  display: grid;
+  place-items: center;
+  color: var(--red);
+  font-size: 9px;
 }
 
 .captcha-box::after {

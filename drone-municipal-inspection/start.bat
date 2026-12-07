@@ -20,7 +20,7 @@ if not exist "%KXZA_NODE%" (
   exit /b 1
 )
 
-echo Starting Kongxun Cheng'an frontend...
+echo Starting Kongxun Cheng'an frontend and local authentication service...
 echo URL: http://%KXZA_HOST%:%KXZA_PORT%
 echo All runtime caches are kept on drive D.
 echo.

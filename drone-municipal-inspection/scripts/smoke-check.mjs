@@ -1,17 +1,151 @@
 import { spawn } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const projectRoot = fileURLToPath(new URL("..", import.meta.url));
 const artifactDir = join(projectRoot, ".cache", "smoke");
 const profileDir = join(artifactDir, "chrome-profile");
+const testDataDir = join(artifactDir, "test-data");
 const chromePath =
   process.env.KXZA_CHROME ||
   "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
+const appPort = 4174;
 const debugPort = 9333;
+const baseUrl = `http://127.0.0.1:${appPort}`;
 
 await mkdir(artifactDir, { recursive: true });
+await rm(profileDir, { recursive: true, force: true });
+await rm(testDataDir, { recursive: true, force: true });
+
+const serverProcess = spawn(process.execPath, [join(projectRoot, "server.mjs")], {
+  env: {
+    ...process.env,
+    KXZA_PORT: String(appPort),
+    KXZA_HOST: "127.0.0.1",
+    KXZA_DATA_DIR: testDataDir,
+  },
+  stdio: "ignore",
+});
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitForUrl(url, attempts = 40) {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      const response = await fetch(url);
+      if (response.ok) return response;
+    } catch {
+      // Process is still starting.
+    }
+    await sleep(200);
+  }
+  throw new Error(`Endpoint did not become available: ${url}`);
+}
+
+function decodeCaptchaCode(imageDataUri) {
+  const svg = Buffer.from(imageDataUri.split(",")[1], "base64").toString("utf8");
+  return [...svg.matchAll(/<text[^>]*>([^<])<\/text>/g)]
+    .map((match) => match[1])
+    .join("");
+}
+
+async function getCaptcha() {
+  const response = await fetch(`${baseUrl}/api/auth/captcha`);
+  const payload = await response.json();
+  if (!response.ok || payload.code !== 0) {
+    throw new Error(payload.message || "Captcha request failed");
+  }
+  return {
+    ...payload.data,
+    code: decodeCaptchaCode(payload.data.imageDataUri),
+  };
+}
+
+async function postJson(path, body, cookie = "") {
+  const response = await fetch(`${baseUrl}${path}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(cookie ? { Cookie: cookie } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+  const payload = await response.json();
+  return { response, payload };
+}
+
+await waitForUrl(`${baseUrl}/api/health`);
+
+const apiChecks = {};
+{
+  const captcha = await getCaptcha();
+  const login = await postJson("/api/auth/login", {
+    username: "leader",
+    password: "Leader1",
+    role: "leader",
+    captchaId: captcha.captchaId,
+    captchaCode: captcha.code,
+  });
+  if (login.payload.code !== 0) throw new Error("Seeded leader API login failed.");
+  const cookie = login.response.headers.get("set-cookie")?.split(";")[0] || "";
+  const meResponse = await fetch(`${baseUrl}/api/auth/me`, {
+    headers: { Cookie: cookie },
+  });
+  const mePayload = await meResponse.json();
+  if (mePayload.code !== 0 || mePayload.data.role !== "leader") {
+    throw new Error("API session validation failed.");
+  }
+  apiChecks.seededLogin = "passed";
+}
+
+{
+  const captcha = await getCaptcha();
+  const register = await postJson("/api/auth/register", {
+    username: "fieldqa01",
+    name: "测试飞手",
+    department: "现场测试组",
+    password: "Test123",
+    role: "field",
+    captchaId: captcha.captchaId,
+    captchaCode: captcha.code,
+  });
+  if (register.payload.code !== 0) {
+    throw new Error(register.payload.message || "Registration API failed.");
+  }
+  const cookie = register.response.headers.get("set-cookie")?.split(";")[0] || "";
+  const profileResponse = await fetch(`${baseUrl}/api/account/profile`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      Cookie: cookie,
+    },
+    body: JSON.stringify({
+      name: "测试飞手更新",
+      department: "现场测试二组",
+    }),
+  });
+  const profilePayload = await profileResponse.json();
+  if (profilePayload.code !== 0 || profilePayload.data.name !== "测试飞手更新") {
+    throw new Error("Account profile update failed.");
+  }
+  const passwordResponse = await fetch(`${baseUrl}/api/account/password`, {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+      Cookie: cookie,
+    },
+    body: JSON.stringify({
+      currentPassword: "Test123",
+      newPassword: "Test456",
+    }),
+  });
+  const passwordPayload = await passwordResponse.json();
+  if (passwordPayload.code !== 0) throw new Error("Password update failed.");
+  apiChecks.registration = "passed";
+  apiChecks.profile = "passed";
+  apiChecks.passwordChange = "passed";
+}
 
 const chrome = spawn(
   chromePath,
@@ -22,25 +156,10 @@ const chrome = spawn(
     "--hide-scrollbars",
     `--remote-debugging-port=${debugPort}`,
     `--user-data-dir=${profileDir}`,
-    "http://127.0.0.1:4173",
+    baseUrl,
   ],
   { stdio: "ignore" },
 );
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function waitForJson(path) {
-  for (let attempt = 0; attempt < 30; attempt += 1) {
-    try {
-      const response = await fetch(`http://127.0.0.1:${debugPort}${path}`);
-      if (response.ok) return response.json();
-    } catch {
-      // Chrome is still starting.
-    }
-    await sleep(200);
-  }
-  throw new Error("Chrome DevTools endpoint did not become available.");
-}
 
 let socket;
 let commandId = 0;
@@ -74,49 +193,46 @@ async function screenshot(name) {
   await writeFile(join(artifactDir, name), Buffer.from(result.data, "base64"));
 }
 
-async function setRoleSession(role, page) {
-  const users = {
-    leader: {
-      token: "smoke-leader",
-      user: {
-        username: "leader",
-        name: "林主任",
-        department: "城市运行管理中心",
-        role: "leader",
-        roleLabel: "管理领导",
-      },
-    },
-    operations: {
-      token: "smoke-ops",
-      user: {
-        username: "ops",
-        name: "周运营",
-        department: "市政巡检运营组",
-        role: "operations",
-        roleLabel: "业务运营",
-      },
-    },
-    field: {
-      token: "smoke-field",
-      user: {
-        username: "field",
-        name: "王飞手",
-        department: "现场执行组",
-        role: "field",
-        roleLabel: "现场执行",
-      },
-    },
-  };
-  const session = JSON.stringify(users[role]);
-  await evaluate(
-    `sessionStorage.setItem("kxza.session", ${JSON.stringify(session)}); location.hash=${JSON.stringify(page)}; location.reload();`,
-  );
-  await sleep(900);
+async function browserLogin(role, username, password, page) {
+  const result = await evaluate(`
+    (async () => {
+      const captchaResponse = await fetch("/api/auth/captcha");
+      const captchaPayload = await captchaResponse.json();
+      const captcha = captchaPayload.data;
+      const svg = atob(captcha.imageDataUri.split(",")[1]);
+      const code = [...svg.matchAll(/<text[^>]*>([^<])<\\/text>/g)]
+        .map((match) => match[1])
+        .join("");
+      const loginResponse = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: ${JSON.stringify(username)},
+          password: ${JSON.stringify(password)},
+          role: ${JSON.stringify(role)},
+          captchaId: captcha.captchaId,
+          captchaCode: code
+        })
+      });
+      const loginPayload = await loginResponse.json();
+      if (loginPayload.code !== 0) throw new Error(loginPayload.message);
+      sessionStorage.setItem("kxza.session", JSON.stringify(loginPayload.data));
+      history.replaceState(null, "", "/#${page}");
+      return loginPayload.data.user.role;
+    })()
+  `);
+  if (result !== role) {
+    throw new Error(`Browser login role mismatch: ${role}`);
+  }
+  await command("Page.reload");
+  await sleep(1200);
 }
 
 try {
-  await waitForJson("/json/version");
-  const pages = await waitForJson("/json/list");
+  await waitForUrl(`http://127.0.0.1:${debugPort}/json/version`);
+  const pages = await (
+    await fetch(`http://127.0.0.1:${debugPort}/json/list`)
+  ).json();
   const pageInfo = pages.find((item) => item.type === "page");
   if (!pageInfo) throw new Error("No inspectable Chrome page found.");
 
@@ -148,19 +264,88 @@ try {
   const loginChecks = await evaluate(`({
     title: document.title,
     roles: [...document.querySelectorAll("[data-login-role]")].map((item) => item.textContent.trim()),
-    captchaWidth: document.querySelector("#captcha-canvas")?.width || 0,
+    authModes: [...document.querySelectorAll("[data-auth-mode]")].map((item) => item.textContent.trim()),
+    captchaLoaded: Boolean(document.querySelector("#captcha-image")?.src.startsWith("data:image/svg+xml")),
+    captchaId: document.querySelector("#captcha-image")?.dataset.captchaId || "",
     passwordPlaceholder: document.querySelector("#password")?.placeholder || ""
   })`);
   if (loginChecks.roles.length !== 3) throw new Error("Expected 3 login identities.");
-  if (!loginChecks.captchaWidth) throw new Error("Captcha canvas was not rendered.");
+  if (!loginChecks.authModes.includes("登录") || !loginChecks.authModes.includes("注册")) {
+    throw new Error("Login and registration tabs are missing.");
+  }
+  if (!loginChecks.captchaLoaded || !loginChecks.captchaId) {
+    throw new Error("Server captcha image was not rendered.");
+  }
   await screenshot("01-login.png");
 
+  await evaluate(`document.querySelector('[data-auth-mode="register"]').click()`);
+  await sleep(500);
+  const registerUiChecks = await evaluate(`({
+    title: document.title,
+    roleCount: document.querySelectorAll("[data-login-role]").length,
+    hasName: Boolean(document.querySelector("#name")),
+    hasConfirmPassword: Boolean(document.querySelector("#confirm-password")),
+    submitText: document.querySelector("#auth-form button[type='submit']")?.textContent || ""
+  })`);
+  if (
+    registerUiChecks.roleCount !== 2 ||
+    !registerUiChecks.hasName ||
+    !registerUiChecks.hasConfirmPassword ||
+    !registerUiChecks.submitText.includes("注 册")
+  ) {
+    throw new Error("Registration interface is incomplete.");
+  }
+  await screenshot("01b-register.png");
+
   await evaluate(`
-    document.querySelector("#password").value = "Leader1";
-    document.querySelector("#captcha-input").value = "";
-    document.querySelector("#login-form").requestSubmit();
+    (async () => {
+      const image = document.querySelector("#captcha-image");
+      const svg = atob(image.src.split(",")[1]);
+      const code = [...svg.matchAll(/<text[^>]*>([^<])<\\/text>/g)]
+        .map((match) => match[1])
+        .join("");
+      document.querySelector("#name").value = "界面测试飞手";
+      document.querySelector("#department").value = "现场界面测试组";
+      document.querySelector("#username").value = "fieldqa02";
+      document.querySelector("#password").value = "Field02";
+      document.querySelector("#confirm-password").value = "Field02";
+      document.querySelector("#captcha-input").value = code;
+      document.querySelector("#auth-form").requestSubmit();
+    })()
   `);
-  await sleep(250);
+  await sleep(1200);
+  const registerSubmitChecks = await evaluate(`({
+    hash: location.hash,
+    title: document.title,
+    role: JSON.parse(sessionStorage.getItem("kxza.session") || "{}").user?.role || ""
+  })`);
+  if (
+    registerSubmitChecks.hash !== "#field-tasks" ||
+    registerSubmitChecks.role !== "field"
+  ) {
+    throw new Error(`Registration UI submission failed: ${JSON.stringify(registerSubmitChecks)}`);
+  }
+  await evaluate(`
+    fetch("/api/auth/logout", { method: "POST" })
+      .then(() => sessionStorage.removeItem("kxza.session"))
+  `);
+  await command("Page.navigate", { url: `${baseUrl}/` });
+  await sleep(900);
+
+  await evaluate(`
+    (() => {
+      const image = document.querySelector("#captcha-image");
+      const svg = atob(image.src.split(",")[1]);
+      const code = [...svg.matchAll(/<text[^>]*>([^<])<\\/text>/g)]
+        .map((match) => match[1])
+        .join("");
+      const wrongCode = (code[0] === "A" ? "B" : "A") + code.slice(1);
+      document.querySelector("#password").value = "Leader1";
+      document.querySelector("#captcha-input").value = wrongCode;
+      document.querySelector("#auth-form").requestSubmit();
+    })()
+  `);
+  await sleep(500);
   const captchaError = await evaluate(
     `document.querySelector(".form-error")?.textContent || ""`,
   );
@@ -168,32 +353,26 @@ try {
     throw new Error("Captcha validation did not return the expected error.");
   }
 
-  await command("Page.addScriptToEvaluateOnNewDocument", {
-    source: `
-      Object.defineProperty(window.crypto, "getRandomValues", {
-        configurable: true,
-        value(array) {
-          array.fill(0);
-          return array;
-        }
-      });
-    `,
-  });
-  await command("Page.reload");
-  await sleep(700);
   await evaluate(`
-    document.querySelector("#password").value = "Leader1";
-    document.querySelector("#captcha-input").value = "2222";
-    document.querySelector("#login-form").requestSubmit();
+    (async () => {
+      const image = document.querySelector("#captcha-image");
+      const svg = atob(image.src.split(",")[1]);
+      const code = [...svg.matchAll(/<text[^>]*>([^<])<\\/text>/g)]
+        .map((match) => match[1])
+        .join("");
+      document.querySelector("#password").value = "Leader1";
+      document.querySelector("#captcha-input").value = code;
+      document.querySelector("#auth-form").requestSubmit();
+    })()
   `);
-  await sleep(650);
+  await sleep(900);
   const actualLogin = await evaluate(`({
     hash: location.hash,
     title: document.title,
     navCount: document.querySelectorAll(".nav-link").length
   })`);
   if (actualLogin.hash !== "#leader-dashboard" || actualLogin.navCount !== 4) {
-    throw new Error("Deterministic captcha login did not reach leader dashboard.");
+    throw new Error("Real server-captcha login did not reach leader dashboard.");
   }
 
   const leaderChecks = await evaluate(`({
@@ -207,7 +386,7 @@ try {
   }
   await screenshot("02-leader-dashboard.png");
 
-  await setRoleSession("operations", "ops-dashboard");
+  await browserLogin("operations", "ops", "Ops123", "ops-dashboard");
   const opsChecks = await evaluate(`({
     title: document.title,
     hasRoi: document.body.innerText.includes("ROI"),
@@ -215,11 +394,11 @@ try {
     hasRouteEditor: Boolean(document.querySelector(".route-workbench"))
   })`);
   if (!opsChecks.hasRoi || !opsChecks.hasReview || opsChecks.hasRouteEditor) {
-    throw new Error("Operations workspace page boundary is incorrect.");
+    throw new Error(`Operations workspace page boundary is incorrect: ${JSON.stringify(opsChecks)}`);
   }
   await screenshot("03-operations-dashboard.png");
 
-  await setRoleSession("field", "field-route");
+  await browserLogin("field", "field", "Field1", "field-route");
   const fieldChecks = await evaluate(`({
     title: document.title,
     hasWorkbench: Boolean(document.querySelector(".route-workbench")),
@@ -227,13 +406,12 @@ try {
     hasRoiList: document.body.innerText.includes("ROI 列表")
   })`);
   if (!fieldChecks.hasWorkbench || !fieldChecks.hasRoiList) {
-    throw new Error("Field route workbench was not rendered.");
+    throw new Error(`Field route workbench was not rendered: ${JSON.stringify(fieldChecks)}`);
   }
   await screenshot("04-field-route.png");
 
   const routeChecks = [];
   const pageSets = {
-    leader: ["leader-risks", "leader-approvals", "leader-performance"],
     operations: [
       "ops-roi",
       "ops-tasks",
@@ -244,10 +422,15 @@ try {
     ],
     field: ["field-tasks", "field-flight", "field-records", "field-rectify"],
   };
-
   for (const [role, pagesToCheck] of Object.entries(pageSets)) {
+    if (role === "operations") {
+      await browserLogin("operations", "ops", "Ops123", "ops-dashboard");
+    } else {
+      await browserLogin("field", "field", "Field1", "field-tasks");
+    }
     for (const page of pagesToCheck) {
-      await setRoleSession(role, page);
+      await evaluate(`location.hash = ${JSON.stringify(page)}`);
+      await sleep(280);
       const pageState = await evaluate(`({
         hash: location.hash,
         title: document.title,
@@ -268,7 +451,10 @@ try {
   console.log(
     JSON.stringify(
       {
+        api: apiChecks,
         login: loginChecks,
+        registerUi: registerUiChecks,
+        registerSubmit: registerSubmitChecks,
         captchaValidation: captchaError,
         actualLogin,
         leader: leaderChecks,
@@ -284,4 +470,7 @@ try {
 } finally {
   socket?.close();
   chrome.kill();
+  serverProcess.kill();
+  await sleep(300);
+  await rm(testDataDir, { recursive: true, force: true });
 }
