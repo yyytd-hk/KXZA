@@ -493,6 +493,59 @@ try {
   }
   await screenshot("03-operations-dashboard.png");
 
+  await evaluate(`location.hash = "ops-events"`);
+  await sleep(350);
+  await evaluate(`
+    (() => {
+      const input = document.querySelector("#map-file-input");
+      const geojson = JSON.stringify({
+        type: "FeatureCollection",
+        features: [{
+          type: "Feature",
+          properties: { name: "测试 ROI" },
+          geometry: {
+            type: "Polygon",
+            coordinates: [[[121.4730,31.2298],[121.4734,31.2298],[121.4734,31.2301],[121.4730,31.2301],[121.4730,31.2298]]]
+          }
+        }]
+      });
+      const file = new File([geojson], "test-roi.geojson", { type: "application/geo+json" });
+      const transfer = new DataTransfer();
+      transfer.items.add(file);
+      input.files = transfer.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    })()
+  `);
+  await sleep(300);
+  const mapImportPreview = await evaluate(`({
+    hasCard: Boolean(document.querySelector("#map-import-card")),
+    previewSuccess: Boolean(document.querySelector(".map-preview-success")),
+    parsedFeatures: document.querySelector(".map-preview-success")?.textContent.includes("1 个 GeoJSON 要素") || false,
+    initialLayerCount: document.querySelectorAll(".map-layer-row").length
+  })`);
+  if (!mapImportPreview.hasCard || !mapImportPreview.previewSuccess || !mapImportPreview.parsedFeatures) {
+    throw new Error(`Map import preview failed: ${JSON.stringify(mapImportPreview)}`);
+  }
+  await evaluate(`document.querySelector('[data-action="confirm-map-import"]').click()`);
+  await sleep(500);
+  const mapImported = await evaluate(`({
+    layerCount: document.querySelectorAll(".map-layer-row").length,
+    pendingCount: [...document.querySelectorAll(".map-layer-row .status-pill")].filter((item) => item.textContent.includes("待发布")).length
+  })`);
+  if (mapImported.layerCount !== 2 || mapImported.pendingCount !== 1) {
+    throw new Error(`Map import creation failed: ${JSON.stringify(mapImported)}`);
+  }
+  await evaluate(`document.querySelector('[data-action="publish-map-layer"]').click()`);
+  await sleep(300);
+  const mapPublished = await evaluate(`({
+    pendingCount: [...document.querySelectorAll(".map-layer-row .status-pill")].filter((item) => item.textContent.includes("待发布")).length,
+    publishedCount: [...document.querySelectorAll(".map-layer-row .status-pill")].filter((item) => item.textContent.includes("已发布")).length
+  })`);
+  if (mapPublished.pendingCount !== 0 || mapPublished.publishedCount !== 2) {
+    throw new Error(`Map layer publish failed: ${JSON.stringify(mapPublished)}`);
+  }
+  await screenshot("08-map-import.png");
+
   await browserLogin("field", "field01", "Field01", "field-route");
   const fieldChecks = await evaluate(`({
     title: document.title,
@@ -563,6 +616,7 @@ try {
         riskUi: { ...riskUiInitial, filtered: riskFilteredRows, modal: riskModalChecks },
         approvalModal: approvalModalChecks,
         operations: opsChecks,
+        mapImport: { ...mapImportPreview, imported: mapImported, published: mapPublished },
         field: fieldChecks,
         allPagesChecked: routeChecks.length,
         screenshots: artifactDir,

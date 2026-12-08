@@ -1,7 +1,11 @@
 import { api, getPasswordRuleText, validatePassword } from "./api.js";
 import { APPROVALS, DEPARTMENT_OPTIONS, EVENTS, RISKS, ROLE_META } from "./data.js";
 import { renderLeaderPage } from "./pages-leader.js";
-import { renderOperationsPage } from "./pages-operations.js";
+import {
+  publishImportedMapLayer,
+  registerImportedMapLayer,
+  renderOperationsPage,
+} from "./pages-operations.js";
 import {
   clearRoutePoints,
   mountFieldPage,
@@ -24,6 +28,8 @@ let selectedRole = "leader";
 let selectedRegisterRole = "field";
 let authMode = "login";
 let captchaId = "";
+let pendingMapFile = null;
+let pendingMapPreview = null;
 
 function loadSession() {
   try {
@@ -869,6 +875,219 @@ function applyRiskFilters() {
   if (count) count.textContent = `共 ${filtered.length} 条，处置状态统一使用蓝色标识`;
 }
 
+function formatFileSize(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
+}
+
+function collectGeoJsonPositions(value, positions = []) {
+  if (!Array.isArray(value)) return positions;
+  if (value.length >= 2 && typeof value[0] === "number" && typeof value[1] === "number") {
+    positions.push([value[0], value[1]]);
+    return positions;
+  }
+  value.forEach((item) => collectGeoJsonPositions(item, positions));
+  return positions;
+}
+
+function updateMapImportPreview(markup) {
+  const preview = document.querySelector("#map-import-preview");
+  if (preview) preview.innerHTML = markup;
+}
+
+async function previewMapFile(file = pendingMapFile) {
+  if (!file) {
+    toast("请先选择地图文件", "error");
+    return;
+  }
+
+  pendingMapFile = file;
+  const extension = file.name.split(".").pop()?.toLowerCase() || "";
+  const nameInput = document.querySelector("#map-layer-name");
+  if (nameInput && !nameInput.value.trim()) {
+    nameInput.value = file.name.replace(/\.[^.]+$/, "");
+  }
+
+  updateMapImportPreview('<div class="map-import-loading">正在解析文件...</div>');
+
+  try {
+    if (extension === "geojson" || extension === "json") {
+      const payload = JSON.parse(await file.text());
+      const features =
+        payload.type === "FeatureCollection"
+          ? payload.features || []
+          : payload.type === "Feature"
+            ? [payload]
+            : [];
+      const positionLists = features.flatMap((feature) =>
+        collectGeoJsonPositions(feature.geometry?.coordinates || []),
+      );
+      const bounds = positionLists.length
+        ? [
+            Math.min(...positionLists.map((item) => item[0])),
+            Math.min(...positionLists.map((item) => item[1])),
+            Math.max(...positionLists.map((item) => item[0])),
+            Math.max(...positionLists.map((item) => item[1])),
+          ]
+        : null;
+      pendingMapPreview = {
+        featureSummary: `${features.length} 个 GeoJSON 要素`,
+        details: bounds
+          ? `范围：${bounds[0].toFixed(5)}, ${bounds[1].toFixed(5)} → ${bounds[2].toFixed(5)}, ${bounds[3].toFixed(5)}`
+          : "未发现坐标范围",
+      };
+      updateMapImportPreview(`
+        <div class="map-preview-success">
+          <strong>GeoJSON 解析成功</strong>
+          <span>${escapeHtml(pendingMapPreview.featureSummary)}</span>
+          <span>${escapeHtml(pendingMapPreview.details)}</span>
+          <span>文件：${escapeHtml(file.name)} · ${formatFileSize(file.size)}</span>
+        </div>
+      `);
+      return;
+    }
+
+    if (extension === "csv") {
+      const rows = (await file.text())
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+      pendingMapPreview = {
+        featureSummary: `${Math.max(0, rows.length - 1)} 条坐标记录`,
+        details: rows[0] ? `表头：${rows[0].replaceAll(",", " / ")}` : "未发现表头",
+      };
+      updateMapImportPreview(`
+        <div class="map-preview-success">
+          <strong>CSV 解析成功</strong>
+          <span>${escapeHtml(pendingMapPreview.featureSummary)}</span>
+          <span>${escapeHtml(pendingMapPreview.details)}</span>
+          <span>导入后需要确认经纬度列和坐标系。</span>
+        </div>
+      `);
+      return;
+    }
+
+    if (["png", "jpg", "jpeg"].includes(extension)) {
+      const previewUrl = URL.createObjectURL(file);
+      pendingMapPreview = {
+        featureSummary: "栅格影像",
+        details: "PNG/JPG 需要至少两个地面控制点后才能作为地理底图。",
+      };
+      updateMapImportPreview(`
+        <div class="map-image-preview"><img src="${previewUrl}" alt="地图文件预览" /></div>
+        <div class="map-preview-success">
+          <strong>${escapeHtml(file.name)}</strong>
+          <span>${formatFileSize(file.size)} · 需要地面控制点标定</span>
+        </div>
+      `);
+      return;
+    }
+
+    if (extension === "tif" || extension === "tiff") {
+      pendingMapPreview = {
+        featureSummary: "GeoTIFF 正射影像",
+        details: "正式接入后由后端读取地理参考、影像范围和缩略图。",
+      };
+      updateMapImportPreview(`
+        <div class="map-preview-success">
+          <strong>GeoTIFF 文件已选择</strong>
+          <span>${escapeHtml(file.name)} · ${formatFileSize(file.size)}</span>
+          <span>${escapeHtml(pendingMapPreview.details)}</span>
+        </div>
+      `);
+      return;
+    }
+
+    if (extension === "zip") {
+      pendingMapPreview = {
+        featureSummary: "SHP 压缩包",
+        details: "正式接入后由后端解压并检查 .shp、.shx、.dbf 和 .prj 文件。",
+      };
+      updateMapImportPreview(`
+        <div class="map-preview-success">
+          <strong>SHP ZIP 文件已选择</strong>
+          <span>${escapeHtml(file.name)} · ${formatFileSize(file.size)}</span>
+          <span>${escapeHtml(pendingMapPreview.details)}</span>
+        </div>
+      `);
+      return;
+    }
+
+    if (extension === "kml") {
+      pendingMapPreview = {
+        featureSummary: "KML 矢量图层",
+        details: "正式接入后由后端解析地标、线状和面状要素。",
+      };
+      updateMapImportPreview(`
+        <div class="map-preview-success">
+          <strong>KML 文件已选择</strong>
+          <span>${escapeHtml(file.name)} · ${formatFileSize(file.size)}</span>
+          <span>${escapeHtml(pendingMapPreview.details)}</span>
+        </div>
+      `);
+      return;
+    }
+
+    throw new Error("不支持的文件格式");
+  } catch (error) {
+    pendingMapPreview = null;
+    updateMapImportPreview(`
+      <div class="map-preview-error">
+        <strong>文件预览失败</strong>
+        <span>${escapeHtml(error.message)}</span>
+      </div>
+    `);
+  }
+}
+
+async function confirmMapImport() {
+  if (!pendingMapFile || !pendingMapPreview) {
+    toast("请先选择并成功预览地图文件", "error");
+    return;
+  }
+
+  const name = document.querySelector("#map-layer-name")?.value.trim();
+  if (!name) {
+    toast("请填写地图名称", "error");
+    return;
+  }
+
+  const layer = await api.importMapLayer({
+    name,
+    fileName: pendingMapFile.name,
+    fileSize: pendingMapFile.size,
+    type: document.querySelector("#map-layer-type")?.value || "事件底图",
+    coordinateSystem:
+      document.querySelector("#map-coordinate-system")?.value || "WGS84",
+    importMode: document.querySelector("#map-import-mode")?.value || "新图层",
+    featureSummary: pendingMapPreview.featureSummary,
+  });
+
+  registerImportedMapLayer(layer);
+  updateMapImportPreview(`
+    <div class="map-preview-success">
+      <strong>地图已导入，等待发布</strong>
+      <span>${escapeHtml(layer.name)}</span>
+      <span>${escapeHtml(layer.type)} · ${escapeHtml(layer.coordinateSystem)}</span>
+      <span>请在下方“当前地图图层”中完成发布。</span>
+    </div>
+  `);
+  toast("地图图层已导入，当前状态为待发布", "success");
+  pendingMapFile = null;
+  pendingMapPreview = null;
+}
+
+async function publishMapLayer(layerId) {
+  const result = await api.publishMapLayer(layerId);
+  const layer = publishImportedMapLayer(layerId);
+  if (!layer || result.status !== "PUBLISHED") {
+    toast("图层发布失败", "error");
+    return;
+  }
+  toast(`图层“${layer.name}”已发布到事件地图`, "success");
+}
+
 function bindGlobalActions() {
   document.addEventListener("click", async (event) => {
     const routeButton = event.target.closest("[data-route]");
@@ -902,6 +1121,26 @@ function bindGlobalActions() {
 
     if (action === "edit-profile") {
       openProfileModal();
+      return;
+    }
+
+    if (action === "select-map-file") {
+      document.querySelector("#map-file-input")?.click();
+      return;
+    }
+
+    if (action === "preview-map-file") {
+      await previewMapFile();
+      return;
+    }
+
+    if (action === "confirm-map-import") {
+      await confirmMapImport();
+      return;
+    }
+
+    if (action === "publish-map-layer") {
+      await publishMapLayer(actionButton.dataset.id);
       return;
     }
 
@@ -1044,6 +1283,34 @@ function bindGlobalActions() {
       event.preventDefault();
       applyRiskFilters();
     }
+  });
+
+  document.addEventListener("change", (event) => {
+    if (event.target.id === "map-file-input" && event.target.files?.[0]) {
+      void previewMapFile(event.target.files[0]);
+    }
+  });
+
+  document.addEventListener("dragover", (event) => {
+    const dropZone = event.target.closest("#map-upload-zone");
+    if (dropZone) {
+      event.preventDefault();
+      dropZone.classList.add("dragging");
+    }
+  });
+
+  document.addEventListener("dragleave", (event) => {
+    const dropZone = event.target.closest("#map-upload-zone");
+    if (dropZone) dropZone.classList.remove("dragging");
+  });
+
+  document.addEventListener("drop", (event) => {
+    const dropZone = event.target.closest("#map-upload-zone");
+    if (!dropZone) return;
+    event.preventDefault();
+    dropZone.classList.remove("dragging");
+    const file = event.dataTransfer?.files?.[0];
+    if (file) void previewMapFile(file);
   });
 
   document.addEventListener("click", (event) => {

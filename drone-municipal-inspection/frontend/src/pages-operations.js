@@ -18,6 +18,64 @@ import {
   taskRows,
 } from "./ui.js";
 
+const mapLayers = [
+  {
+    id: "MAP-DEMO-CAMPUS",
+    name: "校园试飞区演示底图",
+    type: "事件底图",
+    coordinateSystem: "WGS84 / GCJ-02",
+    featureSummary: "本地演示地图",
+    status: "已发布",
+  },
+];
+
+function mapLayerRows() {
+  return mapLayers
+    .map(
+      (layer) => `
+        <article class="map-layer-row" data-layer-id="${escapeHtml(layer.id)}">
+          <span class="map-layer-icon">图</span>
+          <div class="map-layer-main">
+            <strong>${escapeHtml(layer.name)}</strong>
+            <span>${escapeHtml(layer.type)} · ${escapeHtml(layer.coordinateSystem)} · ${escapeHtml(layer.featureSummary)}</span>
+          </div>
+          ${statusPill(layer.status, layer.status === "已发布" ? "green" : "orange")}
+          ${
+            layer.status === "待发布"
+              ? `<button class="link-btn" data-action="publish-map-layer" data-id="${escapeHtml(layer.id)}">发布图层</button>`
+              : `<span class="card-extra">当前事件地图图层</span>`
+          }
+        </article>
+      `,
+    )
+    .join("");
+}
+
+export function refreshMapLayerList() {
+  const container = document.querySelector("#map-layer-list");
+  if (container) container.innerHTML = mapLayerRows();
+}
+
+export function registerImportedMapLayer(layer) {
+  mapLayers.unshift({
+    id: layer.id,
+    name: layer.name,
+    type: layer.type,
+    coordinateSystem: layer.coordinateSystem,
+    featureSummary: layer.featureSummary,
+    status: "待发布",
+  });
+  refreshMapLayerList();
+}
+
+export function publishImportedMapLayer(layerId) {
+  const layer = mapLayers.find((item) => item.id === layerId);
+  if (!layer) return null;
+  layer.status = "已发布";
+  refreshMapLayerList();
+  return layer;
+}
+
 function opsDashboard() {
   return `
     ${pageHead(
@@ -189,6 +247,72 @@ function opsEvents() {
         ).join("")}
       </div>
     </div>
+    <section class="card map-import-card" id="map-import-card">
+      <div class="card-head">
+        <div>
+          <div class="card-title">地图与图层导入</div>
+          <div class="card-extra">在当前动态事件地图下方导入底图、设施图层或 ROI 数据</div>
+        </div>
+        ${statusPill("支持预览后发布", "blue")}
+      </div>
+      <div class="card-body">
+        <div class="map-import-grid">
+          <div class="map-upload-zone" id="map-upload-zone" data-action="select-map-file" tabindex="0" role="button">
+            <input id="map-file-input" type="file" accept=".geojson,.json,.kml,.zip,.csv,.tif,.tiff,.png,.jpg,.jpeg" hidden />
+            <span class="map-upload-icon">图</span>
+            <strong>选择或拖入地图文件</strong>
+            <p>支持 GeoJSON、KML、SHP ZIP、CSV、GeoTIFF 及带坐标标定的 PNG/JPG</p>
+            <button class="secondary-btn" type="button" data-action="select-map-file">选择文件</button>
+          </div>
+          <div class="map-import-settings">
+            <div class="form-grid two">
+              <label>地图名称
+                <input id="map-layer-name" placeholder="例如：学苑园区正射影像" />
+              </label>
+              <label>图层用途
+                <select id="map-layer-type">
+                  <option value="正射影像底图">正射影像底图</option>
+                  <option value="事件底图">事件底图</option>
+                  <option value="设施资产图层">设施资产图层</option>
+                  <option value="ROI 批量导入">ROI 批量导入</option>
+                  <option value="建筑与道路图层">建筑与道路图层</option>
+                  <option value="安全约束图层">安全约束图层</option>
+                </select>
+              </label>
+              <label>坐标系
+                <select id="map-coordinate-system">
+                  <option value="WGS84">WGS84（无人机飞控）</option>
+                  <option value="GCJ02">GCJ-02（高德显示）</option>
+                  <option value="CGCS2000">CGCS2000</option>
+                </select>
+              </label>
+              <label>导入方式
+                <select id="map-import-mode">
+                  <option value="新图层">新建图层</option>
+                  <option value="追加图层">追加到现有图层</option>
+                  <option value="替换图层">替换现有图层</option>
+                </select>
+              </label>
+            </div>
+            <div class="map-import-actions">
+              <button class="secondary-btn" type="button" data-action="preview-map-file">解析并预览</button>
+              <button class="primary-btn" type="button" data-action="confirm-map-import">确认导入</button>
+            </div>
+          </div>
+          <aside class="map-import-preview" id="map-import-preview">
+            <div class="empty-state">选择地图文件后，在此预览格式、坐标范围、要素数量或影像缩略图。</div>
+          </aside>
+        </div>
+        <div class="map-layer-list-head">
+          <div>
+            <strong>当前地图图层</strong>
+            <span>导入后进入待发布状态，确认坐标与覆盖范围后再发布到事件地图</span>
+          </div>
+          <button class="link-btn" type="button" data-action="preview-map-file">刷新预览</button>
+        </div>
+        <div class="map-layer-list" id="map-layer-list">${mapLayerRows()}</div>
+      </div>
+    </section>
   `;
 }
 

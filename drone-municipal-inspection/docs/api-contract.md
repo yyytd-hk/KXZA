@@ -550,7 +550,43 @@ status
 
 ---
 
-## 10. 文件与证据
+## 10. 地图图层导入
+
+动态事件地图下方提供地图与图层导入区域，支持 GeoJSON、KML、SHP ZIP、CSV、GeoTIFF 以及带地面控制点标定的 PNG/JPG。
+
+### `GET /api/map-layers`
+
+返回当前地图图层、坐标系、用途、要素数量、发布状态和覆盖范围。
+
+### `POST /api/map-layers/import`
+
+使用 `multipart/form-data` 上传：
+
+```text
+file
+name
+type
+coordinateSystem
+importMode
+```
+
+后端处理流程：
+
+1. 校验文件类型和大小；
+2. 解压或解析文件；
+3. 校验坐标系；
+4. 生成缩略图、要素数量和空间范围；
+5. 检测重复要素和越界范围；
+6. 保存为“待发布图层”；
+7. 返回预览结果。
+
+### `POST /api/map-layers/{layerId}/publish`
+
+发布图层，使其在动态事件地图和 ROI 选择中可用。
+
+---
+
+## 11. 文件与证据
 
 ### `POST /api/files/evidence`
 
@@ -576,7 +612,7 @@ status
 
 ---
 
-## 11. 审计与权限
+## 12. 审计与权限
 
 所有写操作都要记录：
 
@@ -601,7 +637,7 @@ GET  /api/map-layers
 
 ---
 
-## 12. 前端接入点
+## 13. 前端接入点
 
 前端接口封装位于：
 

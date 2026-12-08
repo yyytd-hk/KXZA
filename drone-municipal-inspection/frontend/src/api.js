@@ -35,6 +35,8 @@ export const API_ENDPOINTS = {
   routePlans: "/api/route-plans",
   sorties: "/api/sorties",
   uploadEvidence: "/api/files/evidence",
+  mapLayers: "/api/map-layers",
+  mapLayerImport: "/api/map-layers/import",
 };
 
 const USE_DOMAIN_MOCK = true;
@@ -232,6 +234,25 @@ export const api = {
       photoCount: photos.length,
       status: "待验收",
       submittedAt: new Date().toISOString(),
+    };
+  },
+
+  async importMapLayer(payload) {
+    await delay(320);
+    return {
+      id: `MAP-${Date.now().toString().slice(-8)}`,
+      ...payload,
+      status: "PENDING_PUBLISH",
+      importedAt: new Date().toISOString(),
+    };
+  },
+
+  async publishMapLayer(layerId) {
+    await delay(220);
+    return {
+      id: layerId,
+      status: "PUBLISHED",
+      publishedAt: new Date().toISOString(),
     };
   },
 
