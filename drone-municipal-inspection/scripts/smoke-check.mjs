@@ -403,12 +403,21 @@ try {
     hasRoute: document.body.innerText.includes("航线设计工作台"),
     hasMergedPerformance: document.body.innerText.includes("闭环成效概览"),
     headingSize: getComputedStyle(document.querySelector(".page-head h1")).fontSize,
-    navFontSize: getComputedStyle(document.querySelector(".nav-link")).fontSize
+    navFontSize: getComputedStyle(document.querySelector(".nav-link")).fontSize,
+    horizontalLayout: (() => {
+      const nav = document.querySelector(".sidebar").getBoundingClientRect();
+      const main = document.querySelector(".main-shell").getBoundingClientRect();
+      return nav.width > 1200 && nav.height <= 80 && main.top >= nav.bottom - 1;
+    })()
   })`);
   if (leaderChecks.hasMap || leaderChecks.hasRoute || !leaderChecks.hasMergedPerformance) {
     throw new Error("Leader workspace unexpectedly contains map or route design.");
   }
-  if (leaderChecks.headingSize !== "36px" || leaderChecks.navFontSize !== "18px") {
+  if (
+    leaderChecks.headingSize !== "36px" ||
+    leaderChecks.navFontSize !== "18px" ||
+    !leaderChecks.horizontalLayout
+  ) {
     throw new Error(`Leader typography scale is incorrect: ${JSON.stringify(leaderChecks)}`);
   }
   await screenshot("02-leader-dashboard.png");
@@ -469,9 +478,17 @@ try {
     title: document.title,
     hasRoi: document.body.innerText.includes("ROI"),
     hasReview: document.body.innerText.includes("事件复核"),
-    hasRouteEditor: Boolean(document.querySelector(".route-workbench"))
+    hasRouteEditor: Boolean(document.querySelector(".route-workbench")),
+    headingSize: getComputedStyle(document.querySelector(".page-head h1")).fontSize,
+    navFontSize: getComputedStyle(document.querySelector(".nav-link")).fontSize
   })`);
-  if (!opsChecks.hasRoi || !opsChecks.hasReview || opsChecks.hasRouteEditor) {
+  if (
+    !opsChecks.hasRoi ||
+    !opsChecks.hasReview ||
+    opsChecks.hasRouteEditor ||
+    opsChecks.headingSize !== "36px" ||
+    opsChecks.navFontSize !== "18px"
+  ) {
     throw new Error(`Operations workspace page boundary is incorrect: ${JSON.stringify(opsChecks)}`);
   }
   await screenshot("03-operations-dashboard.png");
@@ -481,9 +498,16 @@ try {
     title: document.title,
     hasWorkbench: Boolean(document.querySelector(".route-workbench")),
     waypointCount: document.querySelector("#waypoint-count")?.textContent || "",
-    hasRoiList: document.body.innerText.includes("ROI 列表")
+    hasRoiList: document.body.innerText.includes("ROI 列表"),
+    headingSize: getComputedStyle(document.querySelector(".page-head h1")).fontSize,
+    navFontSize: getComputedStyle(document.querySelector(".nav-link")).fontSize
   })`);
-  if (!fieldChecks.hasWorkbench || !fieldChecks.hasRoiList) {
+  if (
+    !fieldChecks.hasWorkbench ||
+    !fieldChecks.hasRoiList ||
+    fieldChecks.headingSize !== "36px" ||
+    fieldChecks.navFontSize !== "18px"
+  ) {
     throw new Error(`Field route workbench was not rendered: ${JSON.stringify(fieldChecks)}`);
   }
   await screenshot("04-field-route.png");

@@ -358,7 +358,7 @@ function renderAppShell(pageId) {
 
   app.innerHTML = `
     <div class="app-shell role-${role}">
-      <aside class="sidebar">
+      <header class="sidebar">
         <div class="sidebar-brand">
           <div class="brand-symbol" aria-hidden="true"></div>
           <div>
@@ -389,7 +389,7 @@ function renderAppShell(pageId) {
                 : "任务接收 · 航线设计 · 飞行与整改"
           }
         </div>
-      </aside>
+      </header>
 
       <div class="main-shell">
         <header class="topbar">
