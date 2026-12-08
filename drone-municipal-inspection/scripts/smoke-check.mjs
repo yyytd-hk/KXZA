@@ -488,7 +488,7 @@ try {
   }
   await screenshot("04-field-route.png");
 
-  const routeChecks = [];
+  const routeChecks = ["leader-dashboard", "leader-risks", "leader-approvals"];
   const pageSets = {
     operations: [
       "ops-roi",
