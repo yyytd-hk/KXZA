@@ -89,9 +89,9 @@ export function riskRows(risks) {
           </td>
           <td>${escapeHtml(risk.region)}</td>
           <td>${escapeHtml(risk.department)}</td>
-          <td>${statusPill(risk.status, risk.statusTone)}</td>
+          <td>${statusPill(risk.status, "blue")}</td>
           <td>${slaText(risk.deadline, risk.deadlineTone)}</td>
-          <td><button class="link-btn" data-action="view-risk" data-id="${escapeHtml(risk.id)}">查看</button></td>
+          <td><button class="link-btn" data-action="view-risk" data-id="${escapeHtml(risk.id)}">查看详情</button></td>
         </tr>
       `,
     )
@@ -203,11 +203,11 @@ export function mapCanvas({
   `;
 }
 
-export function openModal(content, { width = "520px", onMount } = {}) {
+export function openModal(content, { width = "520px", onMount, modalClass = "" } = {}) {
   const root = document.querySelector("#modal-root");
   root.innerHTML = `
     <div class="modal-backdrop" data-modal-backdrop>
-      <section class="modal" style="width:min(${width}, calc(100vw - 48px))" role="dialog" aria-modal="true">
+      <section class="modal ${modalClass}" style="width:min(${width}, calc(100vw - 48px))" role="dialog" aria-modal="true">
         ${content}
       </section>
     </div>

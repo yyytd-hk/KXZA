@@ -51,7 +51,6 @@ export const ROLE_META = {
       { id: "leader-dashboard", label: "治理驾驶舱", icon: "驾" },
       { id: "leader-risks", label: "风险督办", icon: "督" },
       { id: "leader-approvals", label: "重大事项审批", icon: "审" },
-      { id: "leader-performance", label: "闭环成效报告", icon: "效" },
     ],
   },
   operations: {

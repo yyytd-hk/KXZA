@@ -10,7 +10,6 @@ import {
   priorityBadge,
   priorityStrip,
   riskRows,
-  slaText,
   statCards,
   statusPill,
 } from "./ui.js";
@@ -107,6 +106,51 @@ function leaderDashboard() {
         </section>
       </div>
     </div>
+    <section class="card leader-closure-card">
+      <div class="card-head">
+        <div>
+          <div class="card-title">闭环成效概览</div>
+          <div class="card-extra">已并入治理驾驶舱，不再设置独立功能入口</div>
+        </div>
+        <button class="link-btn" data-action="export-report">导出完整报告</button>
+      </div>
+      <div class="card-body">
+        <section class="stat-grid leader-outcome-stats">
+          <article class="stat-card green"><div class="stat-label"><span>本周闭环率</span><span class="stat-icon">闭</span></div><div class="stat-value">92.6<small>%</small></div><div class="stat-note">目标值 90%</div></article>
+          <article class="stat-card orange"><div class="stat-label"><span>超期率</span><span class="stat-icon">超</span></div><div class="stat-value">4.1<small>%</small></div><div class="stat-note">较上周下降 1.2%</div></article>
+          <article class="stat-card blue"><div class="stat-label"><span>平均闭环时长</span><span class="stat-icon">时</span></div><div class="stat-value">6.8<small>h</small></div><div class="stat-note">中位数 5.2h</div></article>
+          <article class="stat-card red"><div class="stat-label"><span>待复检点位</span><span class="stat-icon">检</span></div><div class="stat-value">3<small>项</small></div><div class="stat-note">含 1 项 S0</div></article>
+        </section>
+        <div class="dashboard-grid equal">
+          <section>
+            <div class="leader-subhead">分阶段处理时延 <span>中位数</span></div>
+            ${PERFORMANCE.stages
+              .map(
+                (stage, index) => `
+                  <div class="progress-row ${index === 2 ? "warning" : "good"}">
+                    <div class="progress-head"><span>${escapeHtml(stage.label)}</span><strong>${escapeHtml(stage.value)}</strong></div>
+                    <div class="progress-track"><i style="width:${stage.percent}%"></i></div>
+                  </div>
+                `,
+              )
+              .join("")}
+          </section>
+          <section>
+            <div class="leader-subhead">部门闭环情况 <span>本周</span></div>
+            ${PERFORMANCE.departments
+              .map(
+                (item) => `
+                  <div class="progress-row ${item.load > 75 ? "warning" : "good"}">
+                    <div class="progress-head"><span>${escapeHtml(item.name)} · 已闭环 ${item.closed}</span><strong>${item.load}%</strong></div>
+                    <div class="progress-track"><i style="width:${item.load}%"></i></div>
+                  </div>
+                `,
+              )
+              .join("")}
+          </section>
+        </div>
+      </div>
+    </section>
   `;
 }
 
@@ -117,26 +161,34 @@ function leaderRisks() {
       "聚焦 S0/S1 高风险事项、处理卡点、责任部门与剩余时限。",
       `<button class="primary-btn" data-action="escalate-risk">批量催办</button>`,
     )}
-    <div class="toolbar">
+    <form class="toolbar" id="risk-filter-form">
       <div class="toolbar-group">
-        <div class="search-box"><span>⌕</span><input aria-label="搜索风险事项" placeholder="搜索事件编号、名称或区域" /></div>
-        <select class="filter-select" aria-label="风险等级">
-          <option>全部等级</option><option>S0 高风险紧急</option><option>S1 较高优先级</option><option>S2 计划性维护</option><option>S3 常态化治理</option>
+        <div class="search-box"><span>⌕</span><input id="risk-search-input" aria-label="搜索风险事项" placeholder="搜索事件编号、名称或区域" /></div>
+        <select class="filter-select" id="risk-priority-filter" aria-label="风险等级">
+          <option value="">全部等级</option>
+          <option value="S0">S0 高风险紧急</option>
+          <option value="S1">S1 较高优先级</option>
+          <option value="S2">S2 计划性维护</option>
+          <option value="S3">S3 常态化治理</option>
         </select>
-        <select class="filter-select" aria-label="责任部门">
-          <option>全部部门</option><option>城管</option><option>市政</option><option>排水</option><option>交通</option>
+        <select class="filter-select" id="risk-department-filter" aria-label="责任部门">
+          <option value="">全部部门</option>
+          <option value="城管">城管</option>
+          <option value="市政">市政</option>
+          <option value="排水">排水</option>
+          <option value="交通">交通</option>
+          <option value="环卫">环卫</option>
         </select>
       </div>
-      <div class="segmented">
-        <button class="segment active">未闭环</button>
-        <button class="segment">今日新增</button>
-        <button class="segment">全部</button>
+      <div class="toolbar-group">
+        <button class="secondary-btn" type="submit">查询</button>
+        <button class="ghost-btn" type="button" data-action="reset-risk-filters">重置</button>
       </div>
-    </div>
+    </form>
     <section class="card">
       <div class="card-head">
         <div class="card-title">风险事项清单</div>
-        <span class="card-extra">S0/S1 默认置顶</span>
+        <span class="card-extra" id="risk-result-count">共 ${RISKS.length} 条，S0/S1 默认置顶</span>
       </div>
       <div class="data-table-wrap">
         <table class="data-table">
@@ -151,7 +203,7 @@ function leaderRisks() {
               <th>操作</th>
             </tr>
           </thead>
-          <tbody>${riskRows(RISKS)}</tbody>
+          <tbody id="risk-table-body">${riskRows(RISKS)}</tbody>
         </table>
       </div>
     </section>
@@ -162,8 +214,8 @@ function leaderApprovals() {
   return `
     ${pageHead(
       "重大事项审批",
-      "只审批任务启动、跨部门协同和高风险关闭，不审批航点或航线几何。",
-      `<span class="status-pill status-orange">3 项待审批</span>`,
+      "点击事项查看完整说明、前后对比图片、处置信息与审批时间线。",
+      `<span class="status-pill status-blue">3 项待审批</span>`,
     )}
     <section class="card" style="margin-bottom:16px">
       <div class="card-body">
@@ -175,19 +227,16 @@ function leaderApprovals() {
     <div class="approval-grid">
       ${APPROVALS.map(
         (item) => `
-          <article class="approval-card">
+          <article class="approval-card approval-card-clickable" data-action="open-approval" data-id="${escapeHtml(item.id)}" tabindex="0" role="button">
             <div class="approval-top">
               ${priorityBadge(item.priority, true)}
-              <span class="status-pill status-blue">${escapeHtml(item.type)}</span>
+              ${statusPill(item.type, "blue")}
             </div>
             <h3>${escapeHtml(item.title)}</h3>
             <p>${escapeHtml(item.desc)}</p>
             <div class="approval-meta">
               <span>${escapeHtml(item.requester)} · ${escapeHtml(item.time)}</span>
-              <div class="table-actions">
-                <button class="danger-btn" data-action="reject-approval" data-id="${escapeHtml(item.id)}">退回</button>
-                <button class="primary-btn" data-action="approve" data-id="${escapeHtml(item.id)}">批准</button>
-              </div>
+              <button class="primary-btn" data-action="open-approval" data-id="${escapeHtml(item.id)}">查看详情</button>
             </div>
           </article>
         `,
@@ -196,67 +245,10 @@ function leaderApprovals() {
   `;
 }
 
-function leaderPerformance() {
-  return `
-    ${pageHead(
-      "闭环成效报告",
-      "按同区域、同任务口径呈现发现、响应、整改与复检结果。",
-      `<button class="secondary-btn" data-action="export-report">导出完整报告</button>`,
-    )}
-    <section class="stat-grid">
-      <article class="stat-card green"><div class="stat-label"><span>本周闭环率</span><span class="stat-icon">闭</span></div><div class="stat-value">92.6<small>%</small></div><div class="stat-note">目标值 90%</div></article>
-      <article class="stat-card orange"><div class="stat-label"><span>超期率</span><span class="stat-icon">超</span></div><div class="stat-value">4.1<small>%</small></div><div class="stat-note">较上周下降 1.2%</div></article>
-      <article class="stat-card blue"><div class="stat-label"><span>平均闭环时长</span><span class="stat-icon">时</span></div><div class="stat-value">6.8<small>h</small></div><div class="stat-note">中位数 5.2h</div></article>
-      <article class="stat-card red"><div class="stat-label"><span>待复检点位</span><span class="stat-icon">检</span></div><div class="stat-value">3<small>项</small></div><div class="stat-note">含 1 项 S0</div></article>
-    </section>
-    <div class="dashboard-grid equal">
-      <section class="card">
-        <div class="card-head"><div class="card-title">分阶段处理时延</div><span class="card-extra">中位数</span></div>
-        <div class="card-body">
-          ${PERFORMANCE.stages
-            .map(
-              (stage, index) => `
-                <div class="progress-row ${index === 2 ? "warning" : "good"}">
-                  <div class="progress-head"><span>${escapeHtml(stage.label)}</span><strong>${escapeHtml(stage.value)}</strong></div>
-                  <div class="progress-track"><i style="width:${stage.percent}%"></i></div>
-                </div>
-              `,
-            )
-            .join("")}
-        </div>
-      </section>
-      <section class="card">
-        <div class="card-head"><div class="card-title">部门闭环情况</div><span class="card-extra">本周</span></div>
-        <div class="card-body">
-          ${PERFORMANCE.departments
-            .map(
-              (item) => `
-                <div class="progress-row ${item.load > 75 ? "warning" : "good"}">
-                  <div class="progress-head"><span>${escapeHtml(item.name)} · 已闭环 ${item.closed}</span><strong>${item.load}%</strong></div>
-                  <div class="progress-track"><i style="width:${item.load}%"></i></div>
-                </div>
-              `,
-            )
-            .join("")}
-        </div>
-      </section>
-    </div>
-    <section class="card" style="margin-top:16px">
-      <div class="card-head"><div class="card-title">试点对照结论</div><span class="card-extra">原型已实测 / 试点可验证</span></div>
-      <div class="card-body">
-        <div class="page-note">
-          当前前端展示的是可复现的演示指标口径。正式答辩数据应由同区域、同任务集和相同时间窗的实测记录自动计算，不直接承诺未经验证的降本比例。
-        </div>
-      </div>
-    </section>
-  `;
-}
-
 const pages = {
   "leader-dashboard": leaderDashboard,
   "leader-risks": leaderRisks,
   "leader-approvals": leaderApprovals,
-  "leader-performance": leaderPerformance,
 };
 
 export function renderLeaderPage(pageId) {

@@ -392,7 +392,7 @@ try {
     title: document.title,
     navCount: document.querySelectorAll(".nav-link").length
   })`);
-  if (actualLogin.hash !== "#leader-dashboard" || actualLogin.navCount !== 4) {
+  if (actualLogin.hash !== "#leader-dashboard" || actualLogin.navCount !== 3) {
     throw new Error("Real server-captcha login did not reach leader dashboard.");
   }
 
@@ -400,12 +400,69 @@ try {
     title: document.title,
     nav: [...document.querySelectorAll(".nav-link")].map((item) => item.textContent.trim()),
     hasMap: Boolean(document.querySelector(".map-card")),
-    hasRoute: document.body.innerText.includes("航线设计工作台")
+    hasRoute: document.body.innerText.includes("航线设计工作台"),
+    hasMergedPerformance: document.body.innerText.includes("闭环成效概览"),
+    headingSize: getComputedStyle(document.querySelector(".page-head h1")).fontSize,
+    navFontSize: getComputedStyle(document.querySelector(".nav-link")).fontSize
   })`);
-  if (leaderChecks.hasMap || leaderChecks.hasRoute) {
+  if (leaderChecks.hasMap || leaderChecks.hasRoute || !leaderChecks.hasMergedPerformance) {
     throw new Error("Leader workspace unexpectedly contains map or route design.");
   }
+  if (leaderChecks.headingSize !== "36px" || leaderChecks.navFontSize !== "18px") {
+    throw new Error(`Leader typography scale is incorrect: ${JSON.stringify(leaderChecks)}`);
+  }
   await screenshot("02-leader-dashboard.png");
+
+  await evaluate(`location.hash = "leader-risks"`);
+  await sleep(350);
+  const riskUiInitial = await evaluate(`({
+    hasSearchButton: [...document.querySelectorAll("#risk-filter-form button")].some((item) => item.textContent.trim() === "查询"),
+    statusAllBlue: [...document.querySelectorAll("#risk-table-body .status-pill")].every((item) => item.classList.contains("status-blue")),
+    rowCount: document.querySelectorAll("#risk-table-body tr").length
+  })`);
+  if (!riskUiInitial.hasSearchButton || !riskUiInitial.statusAllBlue) {
+    throw new Error(`Risk page controls are incorrect: ${JSON.stringify(riskUiInitial)}`);
+  }
+  await screenshot("05-leader-risks.png");
+  await evaluate(`
+    document.querySelector("#risk-priority-filter").value = "S0";
+    document.querySelector("#risk-filter-form").requestSubmit();
+  `);
+  await sleep(150);
+  const riskFilteredRows = await evaluate(`({
+    count: document.querySelectorAll("#risk-table-body tr").length,
+    levels: [...document.querySelectorAll("#risk-table-body .priority")].map((item) => item.textContent.trim())
+  })`);
+  if (riskFilteredRows.count < 1 || riskFilteredRows.levels.some((item) => item !== "S0")) {
+    throw new Error(`Risk search did not filter S0 records: ${JSON.stringify(riskFilteredRows)}`);
+  }
+  await evaluate(`document.querySelector('[data-action="view-risk"]').click()`);
+  await sleep(200);
+  const riskModalChecks = await evaluate(`({
+    hasEvidenceImage: Boolean(document.querySelector(".leader-detail-modal .evidence-preview")),
+    hasDetectionBox: Boolean(document.querySelector(".leader-detail-modal .detect-box")),
+    hasTimeline: Boolean(document.querySelector(".leader-detail-modal .timeline"))
+  })`);
+  if (!Object.values(riskModalChecks).every(Boolean)) {
+    throw new Error(`Risk detail evidence modal is incomplete: ${JSON.stringify(riskModalChecks)}`);
+  }
+  await screenshot("06-risk-detail.png");
+  await evaluate(`document.querySelector(".leader-detail-modal [data-modal-close]").click()`);
+
+  await evaluate(`location.hash = "leader-approvals"`);
+  await sleep(350);
+  await evaluate(`document.querySelector(".approval-card-clickable").click()`);
+  await sleep(200);
+  const approvalModalChecks = await evaluate(`({
+    compareImages: document.querySelectorAll(".leader-detail-modal .approval-compare .compare-image").length,
+    detailRows: document.querySelectorAll(".leader-detail-modal .detail-row").length,
+    hasComment: Boolean(document.querySelector(".leader-detail-modal #approval-comment"))
+  })`);
+  if (approvalModalChecks.compareImages !== 2 || approvalModalChecks.detailRows < 4 || !approvalModalChecks.hasComment) {
+    throw new Error(`Approval detail modal is incomplete: ${JSON.stringify(approvalModalChecks)}`);
+  }
+  await screenshot("07-approval-detail.png");
+  await evaluate(`document.querySelector(".leader-detail-modal [data-modal-close]").click()`);
 
   await browserLogin("operations", "operator01", "Operator01", "ops-dashboard");
   const opsChecks = await evaluate(`({
@@ -479,6 +536,8 @@ try {
         captchaValidation: captchaError,
         actualLogin,
         leader: leaderChecks,
+        riskUi: { ...riskUiInitial, filtered: riskFilteredRows, modal: riskModalChecks },
+        approvalModal: approvalModalChecks,
         operations: opsChecks,
         field: fieldChecks,
         allPagesChecked: routeChecks.length,

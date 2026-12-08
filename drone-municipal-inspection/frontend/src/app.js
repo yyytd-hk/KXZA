@@ -1,5 +1,5 @@
 import { api, getPasswordRuleText, validatePassword } from "./api.js";
-import { DEPARTMENT_OPTIONS, EVENTS, RISKS, ROLE_META } from "./data.js";
+import { APPROVALS, DEPARTMENT_OPTIONS, EVENTS, RISKS, ROLE_META } from "./data.js";
 import { renderLeaderPage } from "./pages-leader.js";
 import { renderOperationsPage } from "./pages-operations.js";
 import {
@@ -11,6 +11,7 @@ import {
   escapeHtml,
   openModal,
   priorityBadge,
+  riskRows,
   statusPill,
   toast,
 } from "./ui.js";
@@ -356,7 +357,7 @@ function renderAppShell(pageId) {
   document.title = `${pageTitle}｜空巡城安`;
 
   app.innerHTML = `
-    <div class="app-shell">
+    <div class="app-shell role-${role}">
       <aside class="sidebar">
         <div class="sidebar-brand">
           <div class="brand-symbol" aria-hidden="true"></div>
@@ -561,34 +562,122 @@ function openProfileModal() {
 
 function openRiskModal(id) {
   const data = RISKS.find((item) => item.id === id);
+  if (!data) {
+    toast("未找到该风险事项", "error");
+    return;
+  }
   openModal(
     `
       <div class="modal-head">
-        <h3>风险事项详情</h3>
+        <h3>风险事项详情与图片证明</h3>
         <button class="icon-btn" type="button" data-modal-close>×</button>
       </div>
       <div class="modal-body">
-        <div class="form-grid">
+        <div class="leader-detail-heading">
           <div class="event-side-top">
-            ${priorityBadge(data?.priority || "S1")}
-            ${statusPill(data?.status || "待处置", "orange")}
+            ${priorityBadge(data.priority, true)}
+            ${statusPill(data.status, "blue")}
           </div>
-          <h3 style="margin:0;color:var(--navy-900);font-size:17px">${escapeHtml(data?.title || "风险事项")}</h3>
-          <div class="detail-list">
-            <div class="detail-row"><span>事件编号</span><b>${escapeHtml(id)}</b></div>
-            <div class="detail-row"><span>责任部门</span><b>${escapeHtml(data?.department || "待确认")}</b></div>
-            <div class="detail-row"><span>剩余时限</span><b>${escapeHtml(data?.deadline || "待计算")}</b></div>
-            <div class="detail-row"><span>首次发现</span><b>${escapeHtml(data?.time || "今日 12:08")}</b></div>
-          </div>
-          <div class="page-note">管理领导可执行催办、升级和跨部门协调，但不直接修改航线、ROI 或飞手参数。</div>
+          <h3>${escapeHtml(data.title)}</h3>
+          <p>${escapeHtml(data.id)} · ${escapeHtml(data.category)} · ${escapeHtml(data.region)}</p>
         </div>
+        <div class="risk-detail-grid">
+          <div class="evidence-preview">
+            <span class="evidence-badge">原始航拍图 · 事件图片证明</span>
+            <div class="detect-box">
+              <span>${escapeHtml(data.category)} · 人工复核证据</span>
+            </div>
+            <div class="evidence-caption">图片、外部告警与识别结果共同构成事件证据链</div>
+          </div>
+          <div class="risk-detail-side">
+            <div class="detail-list">
+              <div class="detail-row"><span>责任部门</span><b>${escapeHtml(data.department)}</b></div>
+              <div class="detail-row"><span>当前状态</span><b>${statusPill(data.status, "blue")}</b></div>
+              <div class="detail-row"><span>剩余时限</span><b>${escapeHtml(data.deadline)}</b></div>
+              <div class="detail-row"><span>首次发现</span><b>${escapeHtml(data.time)}</b></div>
+              <div class="detail-row"><span>坐标精度</span><b>GNSS 提示位置，需人工复核</b></div>
+            </div>
+            <div class="modal-subhead">处置时间线</div>
+            <div class="timeline">
+              <div class="timeline-item"><b>${escapeHtml(data.time)} 首次发现</b>航拍图片与业务规则触发疑似事件</div>
+              <div class="timeline-item"><b>人工复核完成</b>业务运营确认事件并保留原始图片</div>
+              <div class="timeline-item"><b>当前环节</b>${escapeHtml(data.status)} · 责任部门 ${escapeHtml(data.department)}</div>
+            </div>
+          </div>
+        </div>
+        <div class="page-note">管理领导可执行催办、升级和跨部门协调，但不会直接修改航线、ROI 或飞手参数。</div>
       </div>
       <div class="modal-foot">
         <button class="ghost-btn" type="button" data-modal-close>关闭</button>
-        <button class="primary-btn" type="button" data-action="escalate-risk">发起催办</button>
+        <button class="primary-btn" type="button" data-action="escalate-risk" data-id="${escapeHtml(id)}">发起催办</button>
       </div>
     `,
-    { width: "580px" },
+    { width: "980px", modalClass: "leader-detail-modal" },
+  );
+}
+
+function openApprovalModal(id) {
+  const data = APPROVALS.find((item) => item.id === id);
+  if (!data) {
+    toast("未找到该审批事项", "error");
+    return;
+  }
+
+  openModal(
+    `
+      <div class="modal-head">
+        <h3>重大事项审批详情</h3>
+        <button class="icon-btn" type="button" data-modal-close>×</button>
+      </div>
+      <div class="modal-body">
+        <div class="leader-detail-heading">
+          <div class="event-side-top">
+            ${priorityBadge(data.priority, true)}
+            ${statusPill(data.type, "blue")}
+          </div>
+          <h3>${escapeHtml(data.title)}</h3>
+          <p>${escapeHtml(data.id)} · ${escapeHtml(data.requester)} · ${escapeHtml(data.time)}</p>
+        </div>
+        <div class="compare-grid approval-compare">
+          <section class="compare-card">
+            <div class="compare-head"><span>整改前 / 第一次采集</span><span class="status-pill status-orange">原始证据</span></div>
+            <div class="compare-image">
+              <div class="detect-box" style="left:36%;top:48%;width:26%;height:23%"><span>问题点</span></div>
+            </div>
+          </section>
+          <section class="compare-card">
+            <div class="compare-head"><span>整改后 / 第二次采集</span><span class="status-pill status-green">待审批</span></div>
+            <div class="compare-image compare-image-after"></div>
+          </section>
+        </div>
+        <div class="approval-detail-grid">
+          <div class="detail-list">
+            <div class="detail-row"><span>审批类型</span><b>${escapeHtml(data.type)}</b></div>
+            <div class="detail-row"><span>申请说明</span><b>${escapeHtml(data.desc)}</b></div>
+            <div class="detail-row"><span>申请人员</span><b>${escapeHtml(data.requester)}</b></div>
+            <div class="detail-row"><span>发起时间</span><b>${escapeHtml(data.time)}</b></div>
+            <div class="detail-row"><span>关联证据</span><b>整改前后图片 2 组、事件时间线、复检记录</b></div>
+          </div>
+          <div>
+            <div class="modal-subhead">审批时间线</div>
+            <div class="timeline">
+              <div class="timeline-item"><b>业务运营提交审批</b>附问题图片、整改图片和处置说明</div>
+              <div class="timeline-item"><b>系统完整性检查</b>前后视角可比较，证据链完整</div>
+              <div class="timeline-item"><b>等待管理领导决策</b>可选择批准或退回补充材料</div>
+            </div>
+          </div>
+        </div>
+        <label class="approval-comment">审批意见
+          <textarea id="approval-comment" placeholder="填写批准或退回说明"></textarea>
+        </label>
+      </div>
+      <div class="modal-foot">
+        <button class="ghost-btn" type="button" data-modal-close>取消</button>
+        <button class="danger-btn" type="button" data-action="reject-approval" data-id="${escapeHtml(id)}">退回补充</button>
+        <button class="primary-btn" type="button" data-action="approve" data-id="${escapeHtml(id)}">批准通过</button>
+      </div>
+    `,
+    { width: "1040px", modalClass: "leader-detail-modal" },
   );
 }
 
@@ -752,6 +841,34 @@ async function reviewEvent(id, decision) {
   }
 }
 
+function applyRiskFilters() {
+  const form = document.querySelector("#risk-filter-form");
+  if (!form) return;
+
+  const keyword = document.querySelector("#risk-search-input")?.value.trim().toLowerCase() || "";
+  const priority = document.querySelector("#risk-priority-filter")?.value || "";
+  const department = document.querySelector("#risk-department-filter")?.value || "";
+  const filtered = RISKS.filter((risk) => {
+    const searchable = [risk.id, risk.title, risk.region, risk.category, risk.department]
+      .join(" ")
+      .toLowerCase();
+    return (
+      (!keyword || searchable.includes(keyword)) &&
+      (!priority || risk.priority === priority) &&
+      (!department || risk.department === department)
+    );
+  });
+
+  const body = document.querySelector("#risk-table-body");
+  if (body) {
+    body.innerHTML = filtered.length
+      ? riskRows(filtered)
+      : '<tr><td colspan="7"><div class="empty-state">没有符合当前筛选条件的风险事项</div></td></tr>';
+  }
+  const count = document.querySelector("#risk-result-count");
+  if (count) count.textContent = `共 ${filtered.length} 条，处置状态统一使用蓝色标识`;
+}
+
 function bindGlobalActions() {
   document.addEventListener("click", async (event) => {
     const routeButton = event.target.closest("[data-route]");
@@ -798,18 +915,31 @@ function bindGlobalActions() {
       return;
     }
 
+    if (action === "reset-risk-filters") {
+      document.querySelector("#risk-filter-form")?.reset();
+      applyRiskFilters();
+      return;
+    }
+
     if (action === "view-risk") {
       openRiskModal(actionButton.dataset.id);
       return;
     }
 
+    if (action === "open-approval") {
+      openApprovalModal(actionButton.dataset.id);
+      return;
+    }
+
     if (action === "approve") {
       toast("审批已通过，记录已写入审计日志", "success");
+      document.querySelector("#modal-root").innerHTML = "";
       return;
     }
 
     if (action === "reject-approval") {
       toast("事项已退回业务运营补充材料", "info");
+      document.querySelector("#modal-root").innerHTML = "";
       return;
     }
 
@@ -906,6 +1036,13 @@ function bindGlobalActions() {
 
     if (action === "open-rectification") {
       openRectificationModal();
+    }
+  });
+
+  document.addEventListener("submit", (event) => {
+    if (event.target.id === "risk-filter-form") {
+      event.preventDefault();
+      applyRiskFilters();
     }
   });
 
