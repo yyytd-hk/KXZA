@@ -1,5 +1,5 @@
 import { api, getPasswordRuleText, validatePassword } from "./api.js";
-import { EVENTS, RISKS, ROLE_META } from "./data.js";
+import { DEPARTMENT_OPTIONS, EVENTS, RISKS, ROLE_META } from "./data.js";
 import { renderLeaderPage } from "./pages-leader.js";
 import { renderOperationsPage } from "./pages-operations.js";
 import {
@@ -131,7 +131,7 @@ function renderLogin(errorMessage = "") {
         <div class="login-form-wrap">
           <header class="login-form-head">
             <h2>${authMode === "login" ? "登录空巡城安" : "创建平台账户"}</h2>
-            <p>${authMode === "login" ? "三个身份拥有不同导航和任务路径；已验证账号可直接进入工作台。" : "自主注册面向业务运营和现场执行；管理领导账号由系统管理员创建。"}</p>
+            ${authMode === "register" ? "<p>自主注册面向业务运营和现场执行；管理领导账号由系统管理员创建。</p>" : ""}
           </header>
 
           <div class="auth-mode-switch" role="tablist" aria-label="登录或注册">
@@ -170,7 +170,13 @@ function renderLogin(errorMessage = "") {
                     <label for="department">所属部门</label>
                     <div class="input-shell">
                       <span class="input-icon">部</span>
-                      <input id="department" name="department" autocomplete="organization" placeholder="例如：现场执行组" />
+                      <select id="department" name="department" required>
+                        <option value="">请选择所属部门</option>
+                        ${DEPARTMENT_OPTIONS.map(
+                          (department) =>
+                            `<option value="${escapeHtml(department)}">${escapeHtml(department)}</option>`,
+                        ).join("")}
+                      </select>
                     </div>
                   </div>
                 `
@@ -235,9 +241,6 @@ function renderLogin(errorMessage = "") {
                 </div>
               `
           }
-          <div class="login-footnote">
-            密码规则：${getPasswordRuleText()}。图形验证码由本地认证服务签发、一次性使用，并在登录或注册失败后刷新。
-          </div>
         </div>
       </section>
     </main>

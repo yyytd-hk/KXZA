@@ -114,7 +114,7 @@ field        现场执行
     "token": "token",
     "user": {
       "id": "user-id",
-      "username": "leader",
+      "username": "manager01",
       "name": "林主任",
       "role": "leader",
       "roleLabel": "管理领导",
@@ -141,7 +141,7 @@ field        现场执行
 {
   "username": "field02",
   "name": "李飞手",
-  "department": "现场执行二组",
+  "department": "现场执行组",
   "password": "Field02",
   "role": "field",
   "captchaId": "captcha-uuid",
@@ -155,7 +155,7 @@ field        现场执行
 - 账号仅允许英文字母、数字、下划线，长度 4-24 位；
 - 密码不少于 6 位，必须同时包含英文字母和数字；
 - 姓名长度 2-30 个字符；
-- 所属部门必填；
+- 所属部门必须从预设部门类别中选择；
 - 管理领导角色不能自主注册；
 - 注册成功后直接建立登录会话。
 
@@ -180,7 +180,7 @@ field        现场执行
 ```json
 {
   "name": "李飞手",
-  "department": "现场执行二组"
+  "department": "市政设施部门"
 }
 ```
 

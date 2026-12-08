@@ -25,6 +25,18 @@ export const PRIORITY_META = {
   },
 };
 
+export const DEPARTMENT_OPTIONS = [
+  "城市运行管理中心",
+  "市政巡检运营组",
+  "现场执行组",
+  "城管部门",
+  "市政设施部门",
+  "排水防涝部门",
+  "交通设施部门",
+  "市容环卫部门",
+  "社区 / 园区管理单位",
+];
+
 export const ROLE_META = {
   leader: {
     key: "leader",

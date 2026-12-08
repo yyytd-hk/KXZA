@@ -50,6 +50,17 @@ class HttpError extends Error {
 const PASSWORD_PATTERN = /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{6,}$/;
 const USERNAME_PATTERN = /^[A-Za-z][A-Za-z0-9_]{3,23}$/;
 const SELF_REGISTER_ROLES = new Set(["operations", "field"]);
+const ALLOWED_DEPARTMENTS = new Set([
+  "城市运行管理中心",
+  "市政巡检运营组",
+  "现场执行组",
+  "城管部门",
+  "市政设施部门",
+  "排水防涝部门",
+  "交通设施部门",
+  "市容环卫部门",
+  "社区 / 园区管理单位",
+]);
 
 function validatePassword(password) {
   return typeof password === "string" && PASSWORD_PATTERN.test(password);
@@ -381,8 +392,8 @@ async function handleApi(request, response) {
     if (name.length < 2 || name.length > 30) {
       throw new HttpError(400, "姓名长度应为 2-30 个字符", "INVALID_NAME");
     }
-    if (!department || department.length > 40) {
-      throw new HttpError(400, "请输入有效的所属部门", "INVALID_DEPARTMENT");
+    if (!ALLOWED_DEPARTMENTS.has(department)) {
+      throw new HttpError(400, "请选择有效的所属部门", "INVALID_DEPARTMENT");
     }
 
     const password = await hashPassword(body.password);
@@ -435,8 +446,8 @@ async function handleApi(request, response) {
     if (name.length < 2 || name.length > 30) {
       throw new HttpError(400, "姓名长度应为 2-30 个字符", "INVALID_NAME");
     }
-    if (!department || department.length > 40) {
-      throw new HttpError(400, "请输入有效的所属部门", "INVALID_DEPARTMENT");
+    if (!ALLOWED_DEPARTMENTS.has(department)) {
+      throw new HttpError(400, "请选择有效的所属部门", "INVALID_DEPARTMENT");
     }
     user.name = name;
     user.department = department;

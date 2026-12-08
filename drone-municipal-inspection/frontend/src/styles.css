@@ -2921,13 +2921,13 @@ svg {
 }
 
 .login-form-head h2 {
-  font-size: 60px;
+  font-size: 54px;
   line-height: 1.25;
 }
 
 .login-form-head p {
   margin-top: 15px;
-  font-size: 26px;
+  font-size: 22px;
   line-height: 1.7;
 }
 
@@ -2939,36 +2939,41 @@ svg {
 }
 
 .auth-mode-btn {
-  min-height: 62px;
-  font-size: 24px;
+  min-height: 56px;
+  font-size: 22px;
   border-radius: 12px;
 }
 
 .role-selector {
   gap: 14px;
   margin-bottom: 24px;
+  align-items: stretch;
 }
 
 .role-choice {
-  padding: 19px 16px;
+  height: 100%;
+  padding: 16px 15px;
   border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
 }
 
 .role-choice-icon {
-  width: 52px;
-  height: 52px;
-  margin-bottom: 14px;
+  width: 46px;
+  height: 46px;
+  margin-bottom: 11px;
   border-radius: 15px;
-  font-size: 22px;
+  font-size: 20px;
 }
 
 .role-choice strong {
-  font-size: 26px;
+  font-size: 22px;
 }
 
 .role-choice span {
   margin-top: 7px;
-  font-size: 20px;
+  font-size: 17px;
   line-height: 1.55;
 }
 
@@ -2980,8 +2985,13 @@ svg {
   right: 12px;
 }
 
+.role-choice:hover,
+.role-choice.active {
+  transform: none;
+}
+
 .login-form {
-  gap: 18px;
+  gap: 15px;
 }
 
 .form-field {
@@ -2990,37 +3000,37 @@ svg {
 
 .form-field > label,
 .form-field-label {
-  font-size: 24px;
+  font-size: 20px;
 }
 
 .input-shell {
-  min-height: 68px;
+  min-height: 62px;
   padding: 0 18px;
   border-radius: 14px;
 }
 
 .input-shell .input-icon {
   width: 25px;
-  font-size: 28px;
+  font-size: 23px;
 }
 
 .input-shell input,
 .input-shell select {
-  font-size: 26px;
+  font-size: 21px;
 }
 
 .password-toggle {
-  font-size: 26px;
+  font-size: 20px;
   padding: 7px;
 }
 
 .captcha-row {
-  grid-template-columns: 1fr 220px;
+  grid-template-columns: 1fr 200px;
   gap: 12px;
 }
 
 .captcha-box {
-  min-height: 68px;
+  min-height: 62px;
   border-radius: 14px;
 }
 
@@ -3031,25 +3041,25 @@ svg {
 }
 
 .captcha-error {
-  min-height: 68px;
-  font-size: 20px;
+  min-height: 62px;
+  font-size: 17px;
 }
 
 .form-error {
   padding: 14px 16px;
-  font-size: 22px;
+  font-size: 18px;
 }
 
 .primary-btn.login-submit {
-  min-height: 68px;
+  min-height: 62px;
   border-radius: 14px;
-  font-size: 24px;
+  font-size: 22px;
 }
 
 .demo-credentials {
   margin-top: 22px;
   padding: 17px 18px;
-  font-size: 20px;
+  font-size: 16px;
   line-height: 1.9;
 }
 

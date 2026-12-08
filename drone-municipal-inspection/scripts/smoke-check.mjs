@@ -104,7 +104,7 @@ const apiChecks = {};
   const register = await postJson("/api/auth/register", {
     username: "fieldqa01",
     name: "测试飞手",
-    department: "现场测试组",
+    department: "现场执行组",
     password: "Test123",
     role: "field",
     captchaId: captcha.captchaId,
@@ -122,7 +122,7 @@ const apiChecks = {};
     },
     body: JSON.stringify({
       name: "测试飞手更新",
-      department: "现场测试二组",
+      department: "市政设施部门",
     }),
   });
   const profilePayload = await profileResponse.json();
@@ -265,14 +265,20 @@ try {
     title: document.title,
     roles: [...document.querySelectorAll("[data-login-role]")].map((item) => item.textContent.trim()),
     authModes: [...document.querySelectorAll("[data-auth-mode]")].map((item) => item.textContent.trim()),
+    roleCardsAligned: (() => {
+      const tops = [...document.querySelectorAll(".role-choice")].map((item) => item.getBoundingClientRect().top);
+      return Math.max(...tops) - Math.min(...tops) < 1;
+    })(),
     captchaLoaded: Boolean(document.querySelector("#captcha-image")?.src.startsWith("data:image/svg+xml")),
     captchaId: document.querySelector("#captcha-image")?.dataset.captchaId || "",
     passwordPlaceholder: document.querySelector("#password")?.placeholder || "",
+    hasLoginDescription: Boolean(document.querySelector(".login-form-head p")),
     rightHeadingSize: getComputedStyle(document.querySelector(".login-form-head h2")).fontSize,
     rightLabelSize: getComputedStyle(document.querySelector(".form-field > label")).fontSize,
     rightInputSize: getComputedStyle(document.querySelector("#username")).fontSize
   })`);
   if (loginChecks.roles.length !== 3) throw new Error("Expected 3 login identities.");
+  if (!loginChecks.roleCardsAligned) throw new Error("Identity cards are not horizontally aligned.");
   if (!loginChecks.authModes.includes("登录") || !loginChecks.authModes.includes("注册")) {
     throw new Error("Login and registration tabs are missing.");
   }
@@ -280,11 +286,14 @@ try {
     throw new Error("Server captcha image was not rendered.");
   }
   if (
-    loginChecks.rightHeadingSize !== "60px" ||
-    loginChecks.rightLabelSize !== "24px" ||
-    loginChecks.rightInputSize !== "26px"
+    loginChecks.rightHeadingSize !== "54px" ||
+    loginChecks.rightLabelSize !== "20px" ||
+    loginChecks.rightInputSize !== "21px"
   ) {
     throw new Error(`Right-panel font scale is incorrect: ${JSON.stringify(loginChecks)}`);
+  }
+  if (loginChecks.hasLoginDescription) {
+    throw new Error("Login description should be removed.");
   }
   await screenshot("01-login.png");
 
@@ -295,12 +304,14 @@ try {
     roleCount: document.querySelectorAll("[data-login-role]").length,
     hasName: Boolean(document.querySelector("#name")),
     hasConfirmPassword: Boolean(document.querySelector("#confirm-password")),
+    departmentElement: document.querySelector("#department")?.tagName || "",
     submitText: document.querySelector("#auth-form button[type='submit']")?.textContent || ""
   })`);
   if (
     registerUiChecks.roleCount !== 2 ||
     !registerUiChecks.hasName ||
     !registerUiChecks.hasConfirmPassword ||
+    registerUiChecks.departmentElement !== "SELECT" ||
     !registerUiChecks.submitText.includes("注 册")
   ) {
     throw new Error("Registration interface is incomplete.");
@@ -315,7 +326,7 @@ try {
         .map((match) => match[1])
         .join("");
       document.querySelector("#name").value = "界面测试飞手";
-      document.querySelector("#department").value = "现场界面测试组";
+      document.querySelector("#department").value = "现场执行组";
       document.querySelector("#username").value = "fieldqa02";
       document.querySelector("#password").value = "Field02";
       document.querySelector("#confirm-password").value = "Field02";
