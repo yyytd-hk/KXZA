@@ -29,7 +29,7 @@ function fieldTasks() {
     <div class="tabs" role="tablist" aria-label="任务类型">
       <button class="tab-btn active" data-field-tab="all">全部任务 ${FLIGHT_TASKS.length}</button>
       <button class="tab-btn" data-field-tab="飞行任务">飞行任务 2</button>
-      <button class="tab-btn" data-field-tab="复检任务">复检任务 1</button>
+      <button class="tab-btn" data-field-tab="无人机复检">按需复检 1</button>
       <button class="tab-btn" data-field-tab="整改任务">整改任务 2</button>
     </div>
     <div class="task-grid" id="field-task-grid">
@@ -256,7 +256,7 @@ function fieldRectify() {
   return `
     ${pageHead(
       "整改反馈",
-      "查看问题证据、接单、上传整改照片并提交验收。",
+      "整改完成后使用 App 现场拍摄带定位和时间的照片或视频，提交业务运营验收。",
       `<span class="status-pill status-red">1 项即将超时</span>`,
     )}
     <div class="review-layout">
@@ -273,8 +273,11 @@ function fieldRectify() {
             <span class="evidence-badge">问题证据 · 学苑路 3 号点位</span>
             <div class="detect-box"><span>临时设施占用</span></div>
           </div>
-          <div class="upload-zone" data-action="fake-upload" style="margin-top:13px">
-            <div><strong>点击上传整改后照片</strong>支持 JPG / PNG，至少 1 张现场照片</div>
+          <div class="upload-zone" data-action="capture-rectification-evidence" style="margin-top:13px">
+            <div>
+              <strong>拍摄整改后现场证据</strong>
+              必须使用 App 相机现场拍摄，不允许从相册选择；建议 1 张全景、1 张近景和 5–10 秒连续视频。
+            </div>
           </div>
         </div>
       </section>
@@ -286,7 +289,9 @@ function fieldRectify() {
               <div class="detail-row"><span>责任部门</span><b>城管</b></div>
               <div class="detail-row"><span>问题位置</span><b>学苑路 3 号点位</b></div>
               <div class="detail-row"><span>整改说明</span><b>清理车辆、杂物或临时设施，恢复消防通道净宽</b></div>
-              <div class="detail-row"><span>复检方式</span><b>自动生成同点位复检任务</b></div>
+              <div class="detail-row"><span>验收方式</span><b>业务运营现场照片初验</b></div>
+              <div class="detail-row"><span>高风险处理</span><b>S0 由管理领导最终确认</b></div>
+              <div class="detail-row"><span>补充核验</span><b>证据不足、争议或复发时才转现场/无人机复检</b></div>
             </div>
           </div>
         </section>

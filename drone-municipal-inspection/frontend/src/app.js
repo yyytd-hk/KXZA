@@ -806,10 +806,15 @@ function openRectificationModal() {
           <div class="form-grid">
             <div class="event-side-top">${priorityBadge("S0")}<span class="sla sla-danger">剩 42 分钟</span></div>
             <label>整改说明<textarea name="note" required placeholder="说明已清理的车辆、杂物或临时设施，以及现场恢复情况"></textarea></label>
-            <label>现场照片
-              <input name="photos" type="file" accept="image/png,image/jpeg" multiple required />
+            <label>现场整改证据
+              <input name="photos" type="file" accept="image/*,video/*" capture="environment" multiple required />
             </label>
-            <div class="page-note">提交后工单进入“待验收”，系统将自动创建同点位复检任务。</div>
+            <div class="evidence-check-list compact">
+              <div class="check-item"><i class="check-icon">✓</i>提交时自动附加拍摄时间、GPS 和工单编号</div>
+              <div class="check-item"><i class="check-icon">✓</i>建议包含全景照片、问题点近景和连续视频</div>
+              <div class="check-item"><i class="check-icon">✓</i>S0 事件由管理领导最终确认，业务运营不能单独关闭</div>
+            </div>
+            <div class="page-note">提交后进入“待业务运营验收”。不会默认启动无人机复检；只有证据不足、争议或复发时才转无人机复核。</div>
           </div>
         </div>
         <div class="modal-foot">
@@ -829,7 +834,7 @@ function openRectificationModal() {
             photos: [...form.elements.photos.files].map((file) => file.name),
           });
           close();
-          toast("整改证据已提交，系统已生成复检任务", "success");
+          toast("整改证据已提交，等待业务运营验收", "success");
         });
       },
     },
@@ -1227,13 +1232,52 @@ function bindGlobalActions() {
       return;
     }
 
-    if (action === "request-verification") {
-      toast("已生成复检任务草稿，等待飞手确认复检航线", "success");
+    if (action === "return-evidence") {
+      await api.reviewRectificationEvidence({
+        workOrderId: "WO-1207-004",
+        decision: "RETURN",
+        method: "PHOTO",
+        comment: "要求补充全景照片或连续视频",
+      });
+      toast("已退回责任部门补充现场照片或连续视频", "info");
+      return;
+    }
+
+    if (action === "manual-onsite-review") {
+      await api.reviewRectificationEvidence({
+        workOrderId: "WO-1207-004",
+        decision: "ONSITE_REVIEW",
+        method: "ONSITE",
+        comment: "转现场监督人员独立复核",
+      });
+      toast("已转现场监督复核，将由人工独立确认整改结果", "success");
+      return;
+    }
+
+    if (action === "request-uav-recheck" || action === "request-verification") {
+      await api.reviewRectificationEvidence({
+        workOrderId: "WO-1207-004",
+        decision: "UAV_RECHECK",
+        method: "UAV",
+        comment: "证据不足或存在争议，转同点位无人机复核",
+      });
+      toast("已转无人机复检，等待飞手确认同点位复检航线", "success");
+      return;
+    }
+
+    if (action === "submit-management-verification") {
+      await api.reviewRectificationEvidence({
+        workOrderId: "WO-1207-004",
+        decision: "PASS",
+        method: "PHOTO",
+        comment: "现场照片与连续视频初验合理，提交 S0 管理确认",
+      });
+      toast("现场证据初验通过，已提交管理领导进行 S0 最终确认", "success");
       return;
     }
 
     if (action === "pass-verification") {
-      toast("复验通过，事件已关闭并生成证据包", "success");
+      toast("验收通过，事件已关闭并生成整改证据包", "success");
       return;
     }
 
@@ -1273,7 +1317,7 @@ function bindGlobalActions() {
       return;
     }
 
-    if (action === "open-rectification") {
+    if (action === "open-rectification" || action === "capture-rectification-evidence") {
       openRectificationModal();
     }
   });

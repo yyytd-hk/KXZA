@@ -546,6 +546,35 @@ try {
   }
   await screenshot("08-map-import.png");
 
+  await evaluate(`location.hash = "ops-verification"`);
+  await sleep(350);
+  const verificationUiChecks = await evaluate(`({
+    title: document.title,
+    ruleCount: document.querySelectorAll(".verification-rule").length,
+    hasPhotoRule: document.body.innerText.includes("业务运营可直接验收关闭"),
+    hasManagementRule: document.body.innerText.includes("S0 事件不能由业务运营单独关闭"),
+    hasUavRecheckOption: document.body.innerText.includes("转无人机复检"),
+    hasDefaultAutomaticRecheck: document.body.innerText.includes("自动生成同点位复检任务")
+  })`);
+  if (
+    verificationUiChecks.ruleCount !== 4 ||
+    !verificationUiChecks.hasPhotoRule ||
+    !verificationUiChecks.hasManagementRule ||
+    !verificationUiChecks.hasUavRecheckOption ||
+    verificationUiChecks.hasDefaultAutomaticRecheck
+  ) {
+    throw new Error(`Risk-based verification UI is incorrect: ${JSON.stringify(verificationUiChecks)}`);
+  }
+  await evaluate(`document.querySelector('[data-action="submit-management-verification"]').click()`);
+  await sleep(300);
+  const managementVerificationToast = await evaluate(
+    `[...document.querySelectorAll(".toast")].map((item) => item.textContent).join(" ")`,
+  );
+  if (!managementVerificationToast.includes("提交管理领导")) {
+    throw new Error("Management confirmation action did not return the expected result.");
+  }
+  await screenshot("09-verification.png");
+
   await browserLogin("field", "field01", "Field01", "field-route");
   const fieldChecks = await evaluate(`({
     title: document.title,
@@ -599,6 +628,20 @@ try {
       ) {
         throw new Error(`Page smoke check failed: ${role}/${page}`);
       }
+      if (page === "field-rectify") {
+        const fieldEvidenceLogic = await evaluate(`({
+          hasAppCamera: document.body.innerText.includes("必须使用 App 相机现场拍摄"),
+          hasPhotoVerification: document.body.innerText.includes("业务运营现场照片初验"),
+          hasAutomaticUavRecheck: document.body.innerText.includes("自动生成同点位复检任务")
+        })`);
+        if (
+          !fieldEvidenceLogic.hasAppCamera ||
+          !fieldEvidenceLogic.hasPhotoVerification ||
+          fieldEvidenceLogic.hasAutomaticUavRecheck
+        ) {
+          throw new Error(`Field rectification logic is outdated: ${JSON.stringify(fieldEvidenceLogic)}`);
+        }
+      }
       routeChecks.push(`${role}/${page}`);
     }
   }
@@ -617,6 +660,7 @@ try {
         approvalModal: approvalModalChecks,
         operations: opsChecks,
         mapImport: { ...mapImportPreview, imported: mapImported, published: mapPublished },
+        verification: verificationUiChecks,
         field: fieldChecks,
         allPagesChecked: routeChecks.length,
         screenshots: artifactDir,

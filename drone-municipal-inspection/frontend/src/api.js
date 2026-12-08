@@ -232,8 +232,21 @@ export const api = {
       workOrderId,
       note,
       photoCount: photos.length,
-      status: "待验收",
+      captureSource: "APP_CAMERA",
+      status: "PENDING_OPERATIONS_REVIEW",
       submittedAt: new Date().toISOString(),
+    };
+  },
+
+  async reviewRectificationEvidence({ workOrderId, decision, method, comment }) {
+    await delay(240);
+    return {
+      workOrderId,
+      decision,
+      method,
+      comment,
+      requiresManagementConfirmation: method === "PHOTO" && decision === "PASS",
+      reviewedAt: new Date().toISOString(),
     };
   },
 

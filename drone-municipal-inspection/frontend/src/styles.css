@@ -4012,3 +4012,101 @@ svg {
     grid-column: 1 / -1;
   }
 }
+
+.verification-method-card,
+.verification-decision-card {
+  margin-top: 16px;
+}
+
+.verification-rule-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.verification-rule {
+  position: relative;
+  min-height: 110px;
+  padding: 14px 14px 13px 17px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: #fbfdff;
+  overflow: hidden;
+}
+
+.verification-rule::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  background: var(--rule-color, var(--blue-600));
+}
+
+.verification-rule.s2 { --rule-color: var(--green); }
+.verification-rule.s1 { --rule-color: var(--orange); }
+.verification-rule.s0 { --rule-color: var(--red); }
+.verification-rule.special { --rule-color: var(--purple); }
+
+.verification-rule strong {
+  display: block;
+  color: var(--rule-color);
+  font-size: 14px;
+}
+
+.verification-rule span {
+  display: block;
+  margin-top: 9px;
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.evidence-check-list.compact {
+  margin-top: 2px;
+}
+
+.verification-decision-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.verification-decision-bar > div:first-child strong {
+  display: block;
+  color: var(--navy-900);
+  font-size: 15px;
+}
+
+.verification-decision-bar > div:first-child span {
+  display: block;
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.verification-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 1280px) {
+  .verification-rule-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .verification-decision-bar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .verification-actions {
+    justify-content: flex-start;
+  }
+}

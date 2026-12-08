@@ -424,45 +424,87 @@ function opsWorkorders() {
 function opsVerification() {
   return `
     ${pageHead(
-      "整改复检与验收",
-      "复检 ROI 继承原事件与原视角；航线仍由飞手确认或重新设计。",
-      `<button class="secondary-btn" data-action="request-verification">发起复检任务</button>
-       <button class="primary-btn" data-action="pass-verification">通过并关闭</button>`,
+      "整改证据与验收",
+      "责任部门使用 App 提交带定位和时间的现场证据，业务运营初验；只有 S0、重大事项、证据不足或争议事件才转管理确认、现场复核或无人机复检。",
+      `<span class="status-pill status-orange">待业务运营验收</span>`,
     )}
     <div class="compare-grid">
       <section class="compare-card">
-        <div class="compare-head"><span>整改前 · 原始视角</span><span class="status-pill status-orange">待复核</span></div>
+        <div class="compare-head"><span>第一轮发现 · 航拍问题证据</span><span class="status-pill status-orange">已确认事件</span></div>
         <div class="compare-image"><div class="detect-box" style="left:34%;top:52%;width:26%;height:20%"><span>井盖移位</span></div></div>
       </section>
       <section class="compare-card">
-        <div class="compare-head"><span>整改后 · 复检视角</span><span class="status-pill status-green">已拍摄</span></div>
+        <div class="compare-head"><span>整改后 · 责任部门现场证据</span><span class="status-pill status-blue">App 现场拍摄</span></div>
         <div class="compare-image"></div>
       </section>
     </div>
+    <section class="card verification-method-card">
+      <div class="card-head">
+        <div class="card-title">风险分级验收规则</div>
+        <span class="card-extra">无人机复检为按需选项，不再默认自动触发</span>
+      </div>
+      <div class="card-body">
+        <div class="verification-rule-grid">
+          <div class="verification-rule s2">
+            <strong>S2 / S3</strong>
+            <span>现场照片或视频清晰完整，业务运营可直接验收关闭</span>
+          </div>
+          <div class="verification-rule s1">
+            <strong>S1</strong>
+            <span>业务运营初验，管理领导可抽查或要求现场复核</span>
+          </div>
+          <div class="verification-rule s0">
+            <strong>S0</strong>
+            <span>业务运营初验后提交管理领导确认，必要时现场或无人机复核</span>
+          </div>
+          <div class="verification-rule special">
+            <strong>争议 / 复发 / 大面积问题</strong>
+            <span>必须独立复核，可转现场监督或无人机复检</span>
+          </div>
+        </div>
+      </div>
+    </section>
     <div class="dashboard-grid equal" style="margin-top:16px">
       <section class="card">
-        <div class="card-head"><div class="card-title">复检参数对比</div><span class="card-extra">V2 复检航线</span></div>
+        <div class="card-head"><div class="card-title">整改证据校验</div><span class="card-extra">系统自动检查</span></div>
         <div class="card-body">
-          <div class="detail-list">
-            <div class="detail-row"><span>原拍摄高度</span><b>18 m</b></div>
-            <div class="detail-row"><span>复检高度</span><b>18 m</b></div>
-            <div class="detail-row"><span>原俯仰角</span><b>-75°</b></div>
-            <div class="detail-row"><span>复检俯仰角</span><b>-74.8°</b></div>
-            <div class="detail-row"><span>同视角判定</span><b><span class="status-pill status-green">通过</span></b></div>
+          <div class="evidence-check-list">
+            <div class="check-item"><i class="check-icon">✓</i>App 内现场拍摄，不允许从相册选择</div>
+            <div class="check-item"><i class="check-icon">✓</i>照片时间：15:08，与整改提交时间一致</div>
+            <div class="check-item"><i class="check-icon">✓</i>定位位于事件点位 20m 范围内</div>
+            <div class="check-item"><i class="check-icon">✓</i>已上传 2 张照片和 1 段 6 秒连续视频</div>
+            <div class="check-item"><i class="check-icon">✓</i>包含全景与问题点近景，哈希已归档</div>
           </div>
         </div>
       </section>
       <section class="card">
-        <div class="card-head"><div class="card-title">整改证据</div><span class="card-extra">责任部门提交</span></div>
+        <div class="card-head"><div class="card-title">证据链与责任</div><span class="card-extra">业务运营初验</span></div>
         <div class="card-body">
-          <div class="timeline">
-            <div class="timeline-item"><b>15:08 责任部门提交整改</b>井盖已复位，上传 2 张现场照片</div>
-            <div class="timeline-item"><b>15:21 系统生成复检任务</b>继承原 ROI 和拍摄视角</div>
-            <div class="timeline-item"><b>16:02 飞手完成复检</b>上传 3 张复检照片</div>
+          <div class="detail-list">
+            <div class="detail-row"><span>原事件等级</span><b>${priorityBadge("S0")}</b></div>
+            <div class="detail-row"><span>整改部门</span><b>市政设施部门 · 孙师傅</b></div>
+            <div class="detail-row"><span>提交时间</span><b>15:08</b></div>
+            <div class="detail-row"><span>整改说明</span><b>井盖已复位并完成周边沉降检查</b></div>
+            <div class="detail-row"><span>当前验收建议</span><b><span class="status-pill status-orange">S0 · 提交管理确认</span></b></div>
+            <div class="detail-row"><span>无人机复检</span><b>非默认；仅在证据不足、争议或管理要求时触发</b></div>
           </div>
         </div>
       </section>
     </div>
+    <section class="card verification-decision-card">
+      <div class="card-body verification-decision-bar">
+        <div>
+          <strong>本次验收决策</strong>
+          <span>S0 事件不能由业务运营单独关闭，验收通过后将提交管理领导确认。</span>
+        </div>
+        <div class="verification-actions">
+          <button class="danger-btn" data-action="return-evidence">退回补拍</button>
+          <button class="secondary-btn" data-action="manual-onsite-review">转现场复核</button>
+          <button class="ghost-btn" data-action="request-uav-recheck">转无人机复检</button>
+          <button class="primary-btn" data-action="submit-management-verification">证据合格并提交管理确认</button>
+        </div>
+      </div>
+    </section>
   `;
 }
 

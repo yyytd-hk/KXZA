@@ -418,11 +418,35 @@ priority, status, category, region, source, from, to, page, pageSize
 ```json
 {
   "note": "临时设施已移除，现场恢复畅通",
-  "evidenceFileIds": ["file-1", "file-2"]
+  "evidenceFileIds": ["file-1", "file-2", "video-1"],
+  "capturedAt": "2026-12-07T15:08:00+08:00",
+  "capturedLocation": {
+    "longitude": 121.4737,
+    "latitude": 31.23042
+  },
+  "captureSource": "APP_CAMERA"
 }
 ```
 
-提交成功后，服务端必须自动创建复检任务。
+提交成功后，工单进入“待业务运营验收”。默认不自动创建无人机复检任务。照片必须来自 App 现场相机，并保存拍摄时间、定位、用户和哈希。
+
+### `POST /api/work-orders/{workOrderId}/verify-evidence`
+
+业务运营初验。
+
+```json
+{
+  "decision": "PASS | RETURN | ONSITE_REVIEW | UAV_RECHECK",
+  "comment": "验收意见"
+}
+```
+
+验收规则：
+
+- S2/S3：业务运营可直接验收关闭；
+- S1：业务运营初验，可抽查或要求现场复核；
+- S0：业务运营初验后必须提交管理领导确认；
+- 证据不足、争议、复发或大面积问题：转现场复核或无人机复检。
 
 ### `POST /api/work-orders/{workOrderId}/return`
 
@@ -432,11 +456,13 @@ priority, status, category, region, source, from, to, page, pageSize
 
 ---
 
-## 8. 复检与验收
+## 8. 整改证据验收与按需复检
 
 ### `GET /api/verification-tasks`
 
 ### `POST /api/verification-tasks`
+
+仅当业务运营选择 `UAV_RECHECK`，或管理领导要求无人机复核时创建。
 
 请求：
 
@@ -444,6 +470,7 @@ priority, status, category, region, source, from, to, page, pageSize
 {
   "workOrderId": "WO-1207-001",
   "originalEventId": "EVT-1207-001",
+  "verificationReason": "EVIDENCE_INSUFFICIENT | DISPUTED | RECURRING | LARGE_AREA | MANAGEMENT_REQUEST",
   "roiSnapshot": {},
   "originalPose": {
     "altitudeM": 18,
@@ -456,6 +483,8 @@ priority, status, category, region, source, from, to, page, pageSize
 
 复检 ROI 和原视角由系统继承，不允许普通业务人员修改。
 
+人工现场复核与业务运营照片验收不创建 `verification_tasks`，但仍必须保存验收人、时间、意见和证据。
+
 ### `POST /api/verification-tasks/{verificationId}/accept`
 
 请求：
@@ -464,7 +493,8 @@ priority, status, category, region, source, from, to, page, pageSize
 {
   "decision": "PASS | RETURN",
   "comment": "验收意见",
-  "beforeAfterComparable": true
+  "beforeAfterComparable": true,
+  "requiresManagementConfirmation": true
 }
 ```
 
