@@ -36,9 +36,12 @@ KXZA_SEED_DEMO=false
 |---|---|
 | 管理领导 | 驾驶舱、风险催办、重大事项审批、审计读取 |
 | 业务运营 | ROI、规则、任务、事件复核、工单、整改验收、地图图层 |
-| 现场执行 | 本人任务、整改、证据上传、航线草稿、架次记录 |
+| 现场执行 · 飞手 | 任务池接单、航线草稿、飞行、架次记录和原始事件证据 |
+| 现场执行 · 部门整改人员 | 本部门工单、整改取证、处置记录 |
 
 权限在服务端校验，不能通过修改前端隐藏按钮绕过。
+
+顶层登录身份仍为三类。`rectifier01 / Rectify01` 是现场执行身份下的部门整改人员演示账号，部门为市政设施部门，不作为第四类登录身份。
 
 ## 已实现接口
 
@@ -125,6 +128,7 @@ POST /api/map-layers/import
 POST /api/map-layers/{layerId}/publish
 GET  /api/field/my-tasks
 GET  /api/field/my-tasks/{taskId}
+GET  /api/field/rectification-records
 GET  /api/sorties
 POST /api/route-plans
 POST /api/route-plans/{routePlanId}/validate

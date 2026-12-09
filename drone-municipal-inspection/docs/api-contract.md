@@ -133,7 +133,7 @@ field        现场执行
 
 ### `POST /api/auth/register`
 
-当前代码已实现。自主注册仅开放 `operations` 和 `field`。
+当前代码已实现。`leader`、`operations`、`field` 三类顶层身份均可注册。
 
 请求：
 
@@ -144,6 +144,7 @@ field        现场执行
   "department": "现场执行组",
   "password": "Field02",
   "role": "field",
+  "fieldPosition": "pilot",
   "captchaId": "captcha-uuid",
   "captchaCode": "A8K2"
 }
@@ -155,8 +156,9 @@ field        现场执行
 - 账号仅允许英文字母、数字、下划线，长度 4-24 位；
 - 密码不少于 6 位，必须同时包含英文字母和数字；
 - 姓名长度 2-30 个字符；
-- 所属部门必须从预设部门类别中选择；
-- 管理领导角色不能自主注册；
+- `leader` 部门固定为城市运行管理中心；
+- `operations` 部门固定为市政巡检运营组；
+- `field` 必须提供 `fieldPosition`：`pilot` 部门固定为现场执行组，`rectifier` 只能选择责任部门；
 - 注册成功后直接建立登录会话。
 
 ### `POST /api/auth/logout`
@@ -506,6 +508,8 @@ priority, status, category, region, source, from, to, page, pageSize
 
 ## 9. 现场执行
 
+`field` 账号需区分 `pilot`（飞手）和 `rectifier`（部门整改人员）岗位。飞手访问任务、航线和架次接口；整改人员只能访问本部门工单和处置记录。
+
 ### `GET /api/field/my-tasks`
 
 查询参数：
@@ -519,6 +523,10 @@ status
 ### `GET /api/field/my-tasks/{taskId}`
 
 返回 ROI、业务要求、风险等级、截止时间、安全约束和原复检视角。
+
+### `GET /api/field/rectification-records`
+
+仅 `rectifier` 可访问，返回当前账号所属部门的全部整改处置记录。
 
 ### `POST /api/route-plans`
 

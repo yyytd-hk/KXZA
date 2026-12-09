@@ -3,11 +3,13 @@ import {
   APPROVALS,
   DEPARTMENT_OPTIONS,
   EVENTS,
+  FIELD_POSITION_META,
   FLIGHT_RECORDS,
   FLIGHT_TASKS,
   LEADER_STATS,
   OPS_STATS,
   PERFORMANCE,
+  RECTIFICATION_RECORDS,
   RISKS,
   ROI_ITEMS,
   ROLE_META,
@@ -42,6 +44,7 @@ const SESSION_KEY = "kxza.session";
 let session = loadSession();
 let selectedRole = "leader";
 let selectedRegisterRole = "field";
+let selectedFieldPosition = "pilot";
 let authMode = "login";
 let captchaId = "";
 let pendingMapFile = null;
@@ -50,6 +53,31 @@ let activeRoutePlanId = null;
 let unreadNotifications = 0;
 let backendHealth = null;
 let activeRectificationWorkOrderId = "WO-1207-001";
+
+const RESPONSIBILITY_DEPARTMENTS = DEPARTMENT_OPTIONS.filter((department) =>
+  [
+    "城管部门",
+    "市政设施部门",
+    "排水防涝部门",
+    "交通设施部门",
+    "市容环卫部门",
+    "社区 / 园区管理单位",
+  ].includes(department),
+);
+
+function getWorkspaceMeta(user) {
+  const base = ROLE_META[user.role];
+  if (user.role !== "field") return base;
+  const position = FIELD_POSITION_META[user.fieldPosition || "pilot"];
+  return {
+    ...base,
+    title: position.label,
+    label: `现场执行 · ${position.label}`,
+    description: position.description,
+    home: position.home,
+    nav: position.nav,
+  };
+}
 
 function loadSession() {
   try {
@@ -90,8 +118,8 @@ function getRoleForPage(pageId) {
   return null;
 }
 
-function getPageTitle(role, pageId) {
-  return ROLE_META[role]?.nav.find((item) => item.id === pageId)?.label || "工作台";
+function getPageTitle(roleMeta, pageId) {
+  return roleMeta.nav.find((item) => item.id === pageId)?.label || "工作台";
 }
 
 async function refreshCaptcha() {
@@ -122,9 +150,23 @@ async function refreshCaptcha() {
 
 function renderLogin(errorMessage = "") {
   const availableRoleKeys =
-    authMode === "login" ? ["leader", "operations", "field"] : ["operations", "field"];
+    authMode === "login"
+      ? ["leader", "operations", "field"]
+      : ["leader", "operations", "field"];
   const activeRoleKey = authMode === "login" ? selectedRole : selectedRegisterRole;
   const role = ROLE_META[activeRoleKey];
+  const registrationDepartment = (() => {
+    if (selectedRegisterRole === "leader") {
+      return { fixed: "城市运行管理中心", options: [] };
+    }
+    if (selectedRegisterRole === "operations") {
+      return { fixed: "市政巡检运营组", options: [] };
+    }
+    if (selectedFieldPosition === "pilot") {
+      return { fixed: "现场执行组", options: [] };
+    }
+    return { fixed: "", options: RESPONSIBILITY_DEPARTMENTS };
+  })();
   document.title = "登录｜空巡城安";
   app.innerHTML = `
     <main class="login-page">
@@ -158,7 +200,7 @@ function renderLogin(errorMessage = "") {
         <div class="login-form-wrap">
           <header class="login-form-head">
             <h2>${authMode === "login" ? "登录空巡城安" : "创建平台账户"}</h2>
-            ${authMode === "register" ? "<p>自主注册面向业务运营和现场执行；管理领导账号由系统管理员创建。</p>" : ""}
+            ${authMode === "register" ? "<p>三类身份均可注册；业务运营、飞手和整改岗位的所属部门由系统按身份限定。</p>" : ""}
           </header>
 
           <div class="auth-mode-switch" role="tablist" aria-label="登录或注册">
@@ -166,7 +208,7 @@ function renderLogin(errorMessage = "") {
             <button class="auth-mode-btn ${authMode === "register" ? "active" : ""}" type="button" data-auth-mode="register">注册</button>
           </div>
 
-          <div class="role-selector ${authMode === "register" ? "two" : ""}" role="radiogroup" aria-label="${authMode === "login" ? "选择登录身份" : "选择注册身份"}">
+          <div class="role-selector" role="radiogroup" aria-label="${authMode === "login" ? "选择登录身份" : "选择注册身份"}">
             ${availableRoleKeys
               .map((roleKey) => ROLE_META[roleKey])
               .map(
@@ -193,17 +235,41 @@ function renderLogin(errorMessage = "") {
                       <input id="name" name="name" autocomplete="name" placeholder="请输入真实姓名" />
                     </div>
                   </div>
+                  ${
+                    selectedRegisterRole === "field"
+                      ? `
+                        <div class="form-field">
+                          <label for="field-position">现场岗位</label>
+                          <div class="input-shell">
+                            <span class="input-icon">岗</span>
+                            <select id="field-position" name="fieldPosition" required>
+                              <option value="pilot" ${selectedFieldPosition === "pilot" ? "selected" : ""}>飞手</option>
+                              <option value="rectifier" ${selectedFieldPosition === "rectifier" ? "selected" : ""}>部门整改人员</option>
+                            </select>
+                          </div>
+                        </div>
+                      `
+                      : ""
+                  }
                   <div class="form-field">
                     <label for="department">所属部门</label>
                     <div class="input-shell">
                       <span class="input-icon">部</span>
-                      <select id="department" name="department" required>
-                        <option value="">请选择所属部门</option>
-                        ${DEPARTMENT_OPTIONS.map(
-                          (department) =>
-                            `<option value="${escapeHtml(department)}">${escapeHtml(department)}</option>`,
-                        ).join("")}
-                      </select>
+                      ${
+                        registrationDepartment.fixed
+                          ? `<input id="department" name="department" value="${escapeHtml(registrationDepartment.fixed)}" readonly />`
+                          : `
+                            <select id="department" name="department" required>
+                              <option value="">请选择责任部门</option>
+                              ${registrationDepartment.options
+                                .map(
+                                  (department) =>
+                                    `<option value="${escapeHtml(department)}">${escapeHtml(department)}</option>`,
+                                )
+                                .join("")}
+                            </select>
+                          `
+                      }
                     </div>
                   </div>
                 `
@@ -259,6 +325,7 @@ function renderLogin(errorMessage = "") {
                 <div class="demo-credentials">
                   <strong>演示账号：</strong>
                   管理领导 <b>manager01 / Manager01</b> · 业务运营 <b>operator01 / Operator01</b> · 现场执行 <b>field01 / Field01</b>
+                  · 部门整改 <b>rectifier01 / Rectify01</b>
                 </div>
               `
               : `
@@ -291,6 +358,11 @@ function bindLoginEvents() {
       else selectedRegisterRole = button.dataset.loginRole;
       renderLogin();
     });
+  });
+
+  document.querySelector("#field-position")?.addEventListener("change", (event) => {
+    selectedFieldPosition = event.currentTarget.value;
+    renderLogin();
   });
 
   document.querySelector("#captcha-refresh").addEventListener("click", () => void refreshCaptcha());
@@ -342,9 +414,15 @@ function bindLoginEvents() {
       } else {
         const name = form.elements.name.value.trim();
         const department = form.elements.department.value.trim();
+        const fieldPosition =
+          selectedRegisterRole === "field"
+            ? form.elements.fieldPosition?.value || selectedFieldPosition
+            : null;
         const confirmPassword = form.elements.confirmPassword.value;
         if (name.length < 2) throw new Error("请输入至少 2 个字符的姓名");
-        if (!department) throw new Error("请输入所属部门");
+        if (selectedRegisterRole === "field" && fieldPosition === "rectifier" && !department) {
+          throw new Error("请选择责任部门");
+        }
         if (password !== confirmPassword) throw new Error("两次输入的密码不一致");
         result = await api.register({
           username,
@@ -352,13 +430,14 @@ function bindLoginEvents() {
           department,
           password,
           role: selectedRegisterRole,
+          fieldPosition,
           captchaId,
           captchaCode: captcha,
         });
       }
       saveSession(result);
       toast(`欢迎，${result.user.name}`, "success");
-      navigate(ROLE_META[result.user.role].home);
+      navigate(getWorkspaceMeta(result.user).home);
     } catch (error) {
       renderLogin(error.message);
       document.querySelector("#username").value = username;
@@ -411,7 +490,7 @@ function renderBackendFailure(message) {
 
 function renderAppShell(pageId) {
   const role = session.user.role;
-  const roleMeta = ROLE_META[role];
+  const roleMeta = getWorkspaceMeta(session.user);
   const allowedPage =
     getRoleForPage(pageId) === role && roleMeta.nav.some((item) => item.id === pageId)
       ? pageId
@@ -422,7 +501,7 @@ function renderAppShell(pageId) {
     return;
   }
 
-  const pageTitle = getPageTitle(role, allowedPage);
+  const pageTitle = getPageTitle(roleMeta, allowedPage);
   document.title = `${pageTitle}｜空巡城安`;
 
   app.innerHTML = `
@@ -455,7 +534,9 @@ function renderAppShell(pageId) {
               ? "风险督办 · 重大审批 · 成效查看"
               : role === "operations"
                 ? "ROI 规则 · 事件复核 · 派单验收"
-                : "任务接收 · 航线设计 · 飞行与整改"
+                : session.user.fieldPosition === "rectifier"
+                  ? "本部门工单 · 现场取证 · 验收结果"
+                  : "任务接单 · 航线设计 · 飞行执行"
           }
         </div>
       </header>
@@ -505,6 +586,7 @@ function renderPage(role, pageId) {
   if (role === "operations") return renderOperationsPage(pageId);
   return renderFieldPage(pageId, {
     rectificationWorkOrderId: activeRectificationWorkOrderId,
+    fieldPosition: session.user.fieldPosition || "pilot",
   });
 }
 
@@ -513,7 +595,8 @@ function replaceArray(target, nextItems) {
   target.splice(0, target.length, ...nextItems);
 }
 
-async function hydrateDomainData(role) {
+async function hydrateDomainData(user) {
+  const role = user.role;
   if (role === "leader") {
     const [dashboard, approvals, unread] = await Promise.all([
       api.getLeaderDashboard(),
@@ -547,6 +630,20 @@ async function hydrateDomainData(role) {
     return;
   }
 
+  if (user.fieldPosition === "rectifier") {
+    const [tasks, orders, records, unread] = await Promise.all([
+      api.getFieldTasks(),
+      api.getWorkOrders(),
+      api.getRectificationRecords(),
+      api.getNotifications("unread"),
+    ]);
+    replaceArray(FLIGHT_TASKS, tasks);
+    replaceArray(WORK_ORDERS, orders);
+    replaceArray(RECTIFICATION_RECORDS, records);
+    unreadNotifications = unread.length;
+    return;
+  }
+
   const [tasks, records, unread] = await Promise.all([
     api.getFieldTasks(),
     api.getFlightRecords(),
@@ -563,12 +660,12 @@ async function render() {
     return;
   }
   try {
-    await hydrateDomainData(session.user.role);
+    await hydrateDomainData(session.user);
   } catch (error) {
     renderBackendFailure(`业务数据加载失败：${error.message}`);
     return;
   }
-  renderAppShell(getCurrentPage() || ROLE_META[session.user.role].home);
+  renderAppShell(getCurrentPage() || getWorkspaceMeta(session.user).home);
 }
 
 function openPasswordModal() {
@@ -653,10 +750,24 @@ function openProfileModal() {
               <input name="name" value="${escapeHtml(session.user.name)}" required />
             </label>
             <label>所属部门
-              <input name="department" value="${escapeHtml(session.user.department)}" required />
+              ${
+                session.user.role === "field" &&
+                session.user.fieldPosition === "rectifier"
+                  ? `<select name="department" required>
+                      ${RESPONSIBILITY_DEPARTMENTS.map(
+                        (department) =>
+                          `<option ${department === session.user.department ? "selected" : ""}>${escapeHtml(department)}</option>`,
+                      ).join("")}
+                    </select>`
+                  : `<input name="department" value="${escapeHtml(session.user.department)}" readonly />`
+              }
             </label>
             <label>身份
-              <input value="${escapeHtml(session.user.roleLabel)}" disabled />
+              <input value="${escapeHtml(
+                session.user.role === "field"
+                  ? `${session.user.roleLabel} · ${session.user.fieldPositionLabel || "飞手"}`
+                  : session.user.roleLabel,
+              )}" disabled />
             </label>
             <div class="form-error hidden" id="profile-error"></div>
           </div>
@@ -802,7 +913,7 @@ function openWorkOrderCreateModal() {
               </label>
               <label>责任部门
                 <select name="department">
-                  ${DEPARTMENT_OPTIONS.map(
+                  ${RESPONSIBILITY_DEPARTMENTS.map(
                     (name) =>
                       `<option ${name === "市政设施部门" ? "selected" : ""}>${escapeHtml(name)}</option>`,
                   ).join("")}
@@ -1305,7 +1416,11 @@ async function openEventModal(eventId) {
 function openRectificationModal() {
   const workOrder =
     WORK_ORDERS.find((item) => item.id === activeRectificationWorkOrderId) ||
+    WORK_ORDERS.find((item) => item.column !== "closed") ||
     WORK_ORDERS[0];
+  if (workOrder?.id) {
+    activeRectificationWorkOrderId = workOrder.id;
+  }
   const workOrderId = workOrder?.id || activeRectificationWorkOrderId;
   openModal(
     `
@@ -2025,7 +2140,7 @@ async function bootstrap() {
     const currentUser = await api.me();
     saveSession({ ...session, user: currentUser });
     if (!getCurrentPage()) {
-      window.location.hash = ROLE_META[currentUser.role].home;
+      window.location.hash = getWorkspaceMeta(currentUser).home;
     } else {
       render();
     }

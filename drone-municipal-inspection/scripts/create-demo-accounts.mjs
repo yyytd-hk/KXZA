@@ -11,6 +11,7 @@ const demoAccounts = [
     name: "林主任",
     department: "城市运行管理中心",
     role: "leader",
+    fieldPosition: null,
   },
   {
     username: "operator01",
@@ -18,6 +19,7 @@ const demoAccounts = [
     name: "周运营",
     department: "市政巡检运营组",
     role: "operations",
+    fieldPosition: null,
   },
   {
     username: "field01",
@@ -25,6 +27,15 @@ const demoAccounts = [
     name: "王飞手",
     department: "现场执行组",
     role: "field",
+    fieldPosition: "pilot",
+  },
+  {
+    username: "rectifier01",
+    password: "Rectify01",
+    name: "赵整改",
+    department: "市政设施部门",
+    role: "field",
+    fieldPosition: "rectifier",
   },
 ];
 
@@ -39,14 +50,14 @@ async function hashPassword(password) {
 
 const insert = db.prepare(`
   INSERT INTO users (
-    id, username, name, department, role, password_hash, salt, status,
-    created_at, updated_at
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
+    id, username, name, department, role, field_position, password_hash, salt,
+    status, created_at, updated_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
 `);
 const update = db.prepare(`
   UPDATE users SET
-    name = ?, department = ?, role = ?, password_hash = ?, salt = ?,
-    status = 'active', updated_at = ?
+    name = ?, department = ?, role = ?, field_position = ?, password_hash = ?,
+    salt = ?, status = 'active', updated_at = ?
   WHERE username = ?
 `);
 
@@ -61,6 +72,7 @@ for (const account of demoAccounts) {
       account.name,
       account.department,
       account.role,
+      account.fieldPosition,
       password.hash,
       password.salt,
       now,
@@ -73,6 +85,7 @@ for (const account of demoAccounts) {
       account.name,
       account.department,
       account.role,
+      account.fieldPosition,
       password.hash,
       password.salt,
       now,
@@ -83,12 +96,13 @@ for (const account of demoAccounts) {
 
 db.prepare(`
   DELETE FROM sessions WHERE user_id IN (
-    SELECT id FROM users WHERE username IN (?, ?, ?)
+    SELECT id FROM users WHERE username IN (?, ?, ?, ?)
   )
 `).run(
   demoAccounts[0].username,
   demoAccounts[1].username,
   demoAccounts[2].username,
+  demoAccounts[3].username,
 );
 
 console.log("SQLite 演示账号已初始化：");

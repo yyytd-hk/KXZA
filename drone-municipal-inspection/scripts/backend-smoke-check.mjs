@@ -102,6 +102,32 @@ async function login(role, username, password) {
   return result.user;
 }
 
+async function registerAccount({
+  role,
+  username,
+  password,
+  name,
+  department,
+  fieldPosition = null,
+}) {
+  cookie = "";
+  const captcha = await request("/api/auth/captcha", { cache: "no-store" });
+  const captchaCode = decodeCaptcha(captcha.imageDataUri);
+  return request("/api/auth/register", {
+    method: "POST",
+    body: JSON.stringify({
+      username,
+      password,
+      name,
+      department,
+      role,
+      fieldPosition,
+      captchaId: captcha.captchaId,
+      captchaCode,
+    }),
+  });
+}
+
 async function logout() {
   await request("/api/auth/logout", { method: "POST" });
   cookie = "";
@@ -120,8 +146,45 @@ try {
   await waitForServer();
   const health = await request("/api/health");
   assert.equal(health.mode, "sqlite-database");
-  assert.equal(health.users, 3);
+  assert.equal(health.users, 4);
   assert.equal(health.aircraftIntegration, "pending");
+
+  const registeredLeader = await registerAccount({
+    role: "leader",
+    username: "leaderqa01",
+    password: "Leader01",
+    name: "注册领导",
+    department: "城管部门",
+  });
+  assert.equal(registeredLeader.user.role, "leader");
+  assert.equal(registeredLeader.user.department, "城市运行管理中心");
+  assert.equal(registeredLeader.user.fieldPosition, null);
+  await logout();
+
+  const registeredOperator = await registerAccount({
+    role: "operations",
+    username: "operatorqa01",
+    password: "Operator99",
+    name: "注册运营",
+    department: "城管部门",
+  });
+  assert.equal(registeredOperator.user.department, "市政巡检运营组");
+  await logout();
+
+  let invalidRectifierCode = "";
+  try {
+    await registerAccount({
+      role: "field",
+      fieldPosition: "rectifier",
+      username: "rectifierqa01",
+      password: "Rectify99",
+      name: "错误部门整改",
+      department: "现场执行组",
+    });
+  } catch (error) {
+    invalidRectifierCode = error.code;
+  }
+  assert.equal(invalidRectifierCode, "INVALID_RECTIFIER_DEPARTMENT");
 
   await login("leader", "manager01", "Manager01");
   const leaderDashboard = await request("/api/leader/dashboard");
@@ -189,7 +252,7 @@ try {
       eventId: "EVT-1207-012",
       title: "后端联调测试整改工单",
       priority: "S2",
-      department: "市容环卫部门",
+      department: "市政设施部门",
       owner: "测试整改员",
       status: "待接单",
       column: "todo",
@@ -256,17 +319,6 @@ try {
   }
   assert.equal(invalidCsvCode, "INVALID_CSV_HEADER");
 
-  const verification = await request("/api/work-orders/WO-1207-004/verify-evidence", {
-    method: "POST",
-    body: JSON.stringify({
-      decision: "PASS",
-      method: "PHOTO",
-      comment: "测试 S0 现场证据初验通过",
-    }),
-  });
-  assert.equal(verification.requiresManagementConfirmation, true);
-  assert.ok(verification.approval?.id);
-
   await logout();
   await login("field", "field01", "Field01");
   const fieldTasks = await request("/api/field/my-tasks");
@@ -282,9 +334,10 @@ try {
   assert.equal(claimedTask.owner, "王飞手");
   assert.equal(claimedTask.status, "待飞手规划");
   const fieldNotifications = await request("/api/notifications");
-  assert.ok(
+  assert.equal(
     fieldNotifications.some((item) => item.type === "work_order_created"),
-    "New work order should notify field execution.",
+    false,
+    "Pilot should not receive department rectification notifications.",
   );
   const sortieExport = await request("/api/exports/sorties", {
     method: "POST",
@@ -349,6 +402,26 @@ try {
   }
   assert.equal(telemetryCode, "TELEMETRY_NOT_READY");
 
+  await logout();
+  await login("field", "rectifier01", "Rectify01");
+  const rectifierOrders = await request("/api/work-orders");
+  assert.ok(rectifierOrders.length >= 1);
+  assert.ok(rectifierOrders.every((item) => item.department === "市政设施部门"));
+  const rectifierTasks = await request("/api/field/my-tasks");
+  assert.ok(rectifierTasks.some((item) => item.id === "WO-1207-004"));
+  const rectifierNotifications = await request("/api/notifications");
+  assert.ok(
+    rectifierNotifications.some((item) => item.type === "work_order_created"),
+    "Responsible department rectifier should receive its department work order.",
+  );
+  let rectifierSortieStatus = 0;
+  try {
+    await request("/api/sorties");
+  } catch (error) {
+    rectifierSortieStatus = error.status;
+  }
+  assert.equal(rectifierSortieStatus, 403);
+
   const evidenceForm = new FormData();
   const evidenceBlob = new Blob([Buffer.from("backend smoke evidence")], {
     type: "image/jpeg",
@@ -384,6 +457,16 @@ try {
   assert.equal(rectification.status, "待业务运营验收");
   await logout();
   await login("operations", "operator01", "Operator01");
+  const verification = await request("/api/work-orders/WO-1207-004/verify-evidence", {
+    method: "POST",
+    body: JSON.stringify({
+      decision: "PASS",
+      method: "PHOTO",
+      comment: "测试 S0 现场证据初验通过",
+    }),
+  });
+  assert.equal(verification.requiresManagementConfirmation, true);
+  assert.ok(verification.approval?.id);
   const operationsNotifications = await request("/api/notifications");
   assert.ok(
     operationsNotifications.some((item) => item.type === "rectification_submitted"),

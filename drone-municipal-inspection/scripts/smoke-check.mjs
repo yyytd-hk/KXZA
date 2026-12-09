@@ -120,6 +120,7 @@ const apiChecks = {};
     department: "现场执行组",
     password: "Test123",
     role: "field",
+    fieldPosition: "pilot",
     captchaId: captcha.captchaId,
     captchaCode: captcha.code,
   });
@@ -139,7 +140,12 @@ const apiChecks = {};
     }),
   });
   const profilePayload = await profileResponse.json();
-  if (profilePayload.code !== 0 || profilePayload.data.name !== "测试飞手更新") {
+  if (
+    profilePayload.code !== 0 ||
+    profilePayload.data.name !== "测试飞手更新" ||
+    profilePayload.data.department !== "现场执行组" ||
+    profilePayload.data.fieldPosition !== "pilot"
+  ) {
     throw new Error("Account profile update failed.");
   }
   const passwordResponse = await fetch(`${baseUrl}/api/account/password`, {
@@ -337,17 +343,43 @@ try {
     roleCount: document.querySelectorAll("[data-login-role]").length,
     hasName: Boolean(document.querySelector("#name")),
     hasConfirmPassword: Boolean(document.querySelector("#confirm-password")),
+    hasFieldPosition: Boolean(document.querySelector("#field-position")),
     departmentElement: document.querySelector("#department")?.tagName || "",
+    departmentReadonly: document.querySelector("#department")?.readOnly || false,
     submitText: document.querySelector("#auth-form button[type='submit']")?.textContent || ""
   })`);
   if (
-    registerUiChecks.roleCount !== 2 ||
+    registerUiChecks.roleCount !== 3 ||
     !registerUiChecks.hasName ||
     !registerUiChecks.hasConfirmPassword ||
-    registerUiChecks.departmentElement !== "SELECT" ||
+    !registerUiChecks.hasFieldPosition ||
+    registerUiChecks.departmentElement !== "INPUT" ||
+    !registerUiChecks.departmentReadonly ||
     !registerUiChecks.submitText.includes("注 册")
   ) {
     throw new Error("Registration interface is incomplete.");
+  }
+  await evaluate(`
+    (() => {
+      const select = document.querySelector("#field-position");
+      select.value = "rectifier";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    })()
+  `);
+  await sleep(250);
+  const rectifierRegisterUi = await evaluate(`({
+    departmentElement: document.querySelector("#department")?.tagName || "",
+    options: [...document.querySelectorAll("#department option")].map((item) => item.value).filter(Boolean)
+  })`);
+  if (
+    rectifierRegisterUi.departmentElement !== "SELECT" ||
+    rectifierRegisterUi.options.length !== 6 ||
+    rectifierRegisterUi.options.includes("现场执行组") ||
+    rectifierRegisterUi.options.includes("市政巡检运营组")
+  ) {
+    throw new Error(
+      `Rectifier department options are incorrect: ${JSON.stringify(rectifierRegisterUi)}`,
+    );
   }
   await screenshot("01b-register.png");
 
@@ -358,8 +390,8 @@ try {
       const code = [...svg.matchAll(/<text[^>]*>([^<])<\\/text>/g)]
         .map((match) => match[1])
         .join("");
-      document.querySelector("#name").value = "界面测试飞手";
-      document.querySelector("#department").value = "现场执行组";
+      document.querySelector("#name").value = "界面整改员";
+      document.querySelector("#department").value = "市政设施部门";
       document.querySelector("#username").value = "fieldqa02";
       document.querySelector("#password").value = "Field02";
       document.querySelector("#confirm-password").value = "Field02";
@@ -371,11 +403,17 @@ try {
   const registerSubmitChecks = await evaluate(`({
     hash: location.hash,
     title: document.title,
-    role: JSON.parse(sessionStorage.getItem("kxza.session") || "{}").user?.role || ""
+    role: JSON.parse(sessionStorage.getItem("kxza.session") || "{}").user?.role || "",
+    fieldPosition: JSON.parse(sessionStorage.getItem("kxza.session") || "{}").user?.fieldPosition || "",
+    navCount: document.querySelectorAll(".nav-link").length,
+    navLabels: [...document.querySelectorAll(".nav-link")].map((item) => item.textContent.trim())
   })`);
   if (
     registerSubmitChecks.hash !== "#field-tasks" ||
-    registerSubmitChecks.role !== "field"
+    registerSubmitChecks.role !== "field" ||
+    registerSubmitChecks.fieldPosition !== "rectifier" ||
+    registerSubmitChecks.navCount !== 3 ||
+    !registerSubmitChecks.navLabels.some((item) => item.includes("待整改工单"))
   ) {
     throw new Error(`Registration UI submission failed: ${JSON.stringify(registerSubmitChecks)}`);
   }
@@ -752,7 +790,7 @@ try {
       "ops-workorders",
       "ops-verification",
     ],
-    field: ["field-tasks", "field-flight", "field-records", "field-rectify"],
+    field: ["field-tasks", "field-flight", "field-records"],
   };
   for (const [role, pagesToCheck] of Object.entries(pageSets)) {
     if (role === "operations") {
@@ -840,7 +878,7 @@ try {
           (() => {
             const form = document.querySelector("#work-order-form");
             form.elements.title.value = "浏览器测试整改派单";
-            form.elements.department.value = "城管部门";
+            form.elements.department.value = "市政设施部门";
             form.elements.owner.value = "测试整改员";
             form.elements.deadline.value = "今日 18:00 前";
             form.requestSubmit();
@@ -853,49 +891,21 @@ try {
         if (!workOrderCreated) {
           throw new Error("Work order dispatch form did not create a persisted work order.");
         }
-        await evaluate(`
-          (async () => {
-            const svg = [
-              '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360">',
-              '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">',
-              '<stop stop-color="#b8d8e6"/><stop offset="1" stop-color="#d9eadf"/>',
-              '</linearGradient></defs>',
-              '<rect width="640" height="360" fill="url(#g)"/>',
-              '<rect x="170" y="220" width="300" height="48" rx="8" fill="#627681"/>',
-              '<text x="320" y="150" text-anchor="middle" font-size="28" fill="#0b4f86">整改后现场证据</text>',
-              '<text x="320" y="190" text-anchor="middle" font-size="18" fill="#45657c">测试图片 · APP_CAMERA</text>',
-              '</svg>',
-            ].join("");
-            const form = new FormData();
-            form.append("file", new Blob([svg], { type: "image/svg+xml" }), "browser-evidence.svg");
-            form.append("workOrderId", "WO-1207-004");
-            form.append("capturedAt", new Date().toISOString());
-            form.append("captureSource", "APP_CAMERA");
-            const response = await fetch("/api/files/evidence", {
-              method: "POST",
-              body: form,
-            });
-            const payload = await response.json();
-            if (!response.ok || payload.code !== 0) {
-              throw new Error(payload.message || "Evidence upload failed");
-            }
-          })()
-        `);
         await evaluate(`document.querySelector('[data-action="view-workorder"][data-id="WO-1207-004"]').click()`);
         await sleep(350);
         const workOrderWindow = await evaluate(`({
           title: document.querySelector("#modal-root .modal-head h3")?.textContent || "",
           hasEvidenceSection: Boolean(document.querySelector("#modal-root .evidence-empty, #modal-root .evidence-file-grid")),
-          imageCount: document.querySelectorAll("#modal-root .evidence-file-card img").length
+          emptySections: document.querySelectorAll("#modal-root .evidence-empty").length
         })`);
         if (
           !workOrderWindow.title.includes("工单详情与证据") ||
           !workOrderWindow.hasEvidenceSection ||
-          workOrderWindow.imageCount < 1
+          workOrderWindow.emptySections < 2
         ) {
           throw new Error(`Work order detail window is incomplete: ${JSON.stringify(workOrderWindow)}`);
         }
-        await screenshot("11b-workorder-evidence.png");
+        await screenshot("11b-workorder-empty.png");
         await evaluate(`document.querySelector("#modal-root [data-modal-close]").click()`);
       }
       if (page === "field-tasks") {
@@ -974,23 +984,100 @@ try {
           throw new Error("Flight record export did not complete.");
         }
       }
-      if (page === "field-rectify") {
-        const fieldEvidenceLogic = await evaluate(`({
-          hasAppCamera: document.body.innerText.includes("必须使用 App 相机现场拍摄"),
-          hasPhotoVerification: document.body.innerText.includes("业务运营现场照片初验"),
-          hasAutomaticUavRecheck: document.body.innerText.includes("自动生成同点位复检任务")
-        })`);
-        if (
-          !fieldEvidenceLogic.hasAppCamera ||
-          !fieldEvidenceLogic.hasPhotoVerification ||
-          fieldEvidenceLogic.hasAutomaticUavRecheck
-        ) {
-          throw new Error(`Field rectification logic is outdated: ${JSON.stringify(fieldEvidenceLogic)}`);
-        }
-      }
       routeChecks.push(`${role}/${page}`);
     }
   }
+
+  await browserLogin("field", "rectifier01", "Rectify01", "field-tasks");
+  const rectifierWorkspaceChecks = await evaluate(`({
+    navCount: document.querySelectorAll(".nav-link").length,
+    navLabels: [...document.querySelectorAll(".nav-link")].map((item) => item.textContent.trim()),
+    roleBadge: document.querySelector(".role-badge")?.textContent.trim() || "",
+    hasRoutePage: document.body.innerText.includes("航线设计工作台"),
+    taskText: document.body.innerText
+  })`);
+  if (
+    rectifierWorkspaceChecks.navCount !== 3 ||
+    !rectifierWorkspaceChecks.navLabels.some((item) => item.includes("待整改工单")) ||
+    !rectifierWorkspaceChecks.navLabels.some((item) => item.includes("处置记录")) ||
+    !rectifierWorkspaceChecks.roleBadge.includes("部门整改人员") ||
+    rectifierWorkspaceChecks.hasRoutePage ||
+    !rectifierWorkspaceChecks.taskText.includes("复位东南角井盖")
+  ) {
+    throw new Error(
+      `Rectifier workspace boundary is incorrect: ${JSON.stringify(rectifierWorkspaceChecks)}`,
+    );
+  }
+
+  await evaluate(`
+    (async () => {
+      const svg = [
+        '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360">',
+        '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">',
+        '<stop stop-color="#b8d8e6"/><stop offset="1" stop-color="#d9eadf"/>',
+        '</linearGradient></defs>',
+        '<rect width="640" height="360" fill="url(#g)"/>',
+        '<text x="320" y="170" text-anchor="middle" font-size="28" fill="#0b4f86">部门整改现场证据</text>',
+        '</svg>',
+      ].join("");
+      const form = new FormData();
+      form.append("file", new Blob([svg], { type: "image/svg+xml" }), "department-evidence.svg");
+      form.append("workOrderId", "WO-1207-004");
+      form.append("capturedAt", new Date().toISOString());
+      form.append("captureSource", "APP_CAMERA");
+      const uploadResponse = await fetch("/api/files/evidence", {
+        method: "POST",
+        body: form,
+      });
+      const uploadPayload = await uploadResponse.json();
+      if (!uploadResponse.ok || uploadPayload.code !== 0) {
+        throw new Error(uploadPayload.message || "Department evidence upload failed");
+      }
+      const rectificationResponse = await fetch(
+        "/api/work-orders/WO-1207-004/rectification",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            note: "部门整改人员已修复井盖并完成现场检查",
+            evidenceFileIds: [uploadPayload.data.fileId],
+            captureSource: "APP_CAMERA"
+          })
+        }
+      );
+      const rectificationPayload = await rectificationResponse.json();
+      if (!rectificationResponse.ok || rectificationPayload.code !== 0) {
+        throw new Error(rectificationPayload.message || "Rectification submission failed");
+      }
+    })()
+  `);
+  await evaluate(`
+    (() => {
+      const card = [...document.querySelectorAll(".task-card")]
+        .find((item) => item.dataset.taskId === "WO-1207-004");
+      card?.querySelector('[data-route="field-rectify"]')?.click();
+    })()
+  `);
+  await sleep(500);
+  const rectifierPageChecks = await evaluate(`({
+    hash: location.hash,
+    title: document.title,
+    hasWorkOrder: document.body.innerText.includes("WO-1207-004"),
+    hasAppCamera: document.body.innerText.includes("必须使用 App 相机现场拍摄"),
+    hasPhotoVerification: document.body.innerText.includes("业务运营现场照片初验"),
+    hasAutomaticUavRecheck: document.body.innerText.includes("自动生成同点位复检任务")
+  })`);
+  if (
+    rectifierPageChecks.hash !== "#field-rectify" ||
+    !rectifierPageChecks.title.includes("整改反馈") ||
+    !rectifierPageChecks.hasWorkOrder ||
+    !rectifierPageChecks.hasAppCamera ||
+    !rectifierPageChecks.hasPhotoVerification ||
+    rectifierPageChecks.hasAutomaticUavRecheck
+  ) {
+    throw new Error(`Rectifier page is incorrect: ${JSON.stringify(rectifierPageChecks)}`);
+  }
+  await screenshot("14-rectifier-workspace.png");
 
   await browserLogin("leader", "manager01", "Manager01", "leader-approvals");
   const approvalOpened = await evaluate(`

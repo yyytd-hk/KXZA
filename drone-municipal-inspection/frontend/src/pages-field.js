@@ -1,6 +1,7 @@
 import {
   FLIGHT_RECORDS,
   FLIGHT_TASKS,
+  RECTIFICATION_RECORDS,
   ROUTE_DEFAULT_POINTS,
   ROUTE_ROIS,
   WORK_ORDERS,
@@ -20,26 +21,36 @@ let routePoints = ROUTE_DEFAULT_POINTS.map((point, index) => ({
   index: index + 1,
 }));
 
-function fieldTasks() {
+function fieldTasks(fieldPosition = "pilot") {
+  const isRectifier = fieldPosition === "rectifier";
   return `
     ${pageHead(
-      "我的任务",
-      "业务运营统一下发到现场执行组；飞手先接单，再归入个人任务并进入航线设计。",
-      `<span class="status-pill status-blue">演示账号：飞行 + 整改</span>`,
+      isRectifier ? "待整改工单" : "我的任务",
+      isRectifier
+        ? "只显示当前所属责任部门的整改工单；完成现场整改后通过 App 相机提交证据。"
+        : "业务运营统一下发到现场执行组；飞手先接单，再归入个人任务并进入航线设计。",
+      `<span class="status-pill status-blue">${isRectifier ? "部门整改人员" : "飞手"}</span>`,
     )}
-    <div class="tabs" role="tablist" aria-label="任务类型">
-      <button class="tab-btn active" data-field-tab="all">全部任务 ${FLIGHT_TASKS.length}</button>
-      <button class="tab-btn" data-field-tab="飞行任务">飞行任务 2</button>
-      <button class="tab-btn" data-field-tab="无人机复检">按需复检 1</button>
-      <button class="tab-btn" data-field-tab="整改任务">整改任务 2</button>
-    </div>
+    ${
+      isRectifier
+        ? ""
+        : `<div class="tabs" role="tablist" aria-label="任务类型">
+            <button class="tab-btn active" data-field-tab="all">全部任务 ${FLIGHT_TASKS.length}</button>
+            <button class="tab-btn" data-field-tab="飞行任务">飞行任务</button>
+            <button class="tab-btn" data-field-tab="无人机复检">按需复检</button>
+          </div>`
+    }
     <div class="task-grid" id="field-task-grid">
       ${FLIGHT_TASKS.map((task) => `<div data-kind="${escapeHtml(task.kind)}">${taskCard(task)}</div>`).join("")}
     </div>
     <section class="card" style="margin-top:16px">
       <div class="card-body">
         <div class="page-note">
-          <strong>接单规则：</strong>登录身份统一为“现场执行”；任务池中的任务由飞手接单，接单后才由个人负责航线设计、执行和整改反馈。
+          <strong>${isRectifier ? "整改规则" : "接单规则"}：</strong>${
+            isRectifier
+              ? "整改证据只能由本部门整改人员上传，业务运营负责验收，S0 最终由管理领导确认。"
+              : "任务池中的任务由飞手接单，接单后才由个人负责航线设计、执行和按需复检。"
+          }
         </div>
       </div>
     </section>
@@ -253,6 +264,41 @@ function fieldRecords() {
   `;
 }
 
+function fieldRectificationRecords() {
+  return `
+    ${pageHead(
+      "部门处置记录",
+      "查看本部门工单的提交、验收和关闭结果。",
+      "",
+    )}
+    <section class="card">
+      <div class="card-head">
+        <div class="card-title">整改处置记录</div>
+        <span class="card-extra">仅显示当前部门</span>
+      </div>
+      <div class="data-table-wrap">
+        <table class="data-table">
+          <thead><tr><th>工单</th><th>整改事项</th><th>风险等级</th><th>当前状态</th><th>证据提交</th><th>验收结果</th></tr></thead>
+          <tbody>
+            ${RECTIFICATION_RECORDS.map(
+              (record) => `
+                <tr>
+                  <td>${escapeHtml(record.id)}</td>
+                  <td class="title-cell">${escapeHtml(record.title)}</td>
+                  <td>${priorityBadge(record.priority)}</td>
+                  <td>${statusPill(record.status, record.column === "closed" ? "green" : "blue")}</td>
+                  <td>${escapeHtml(record.submittedAt || "尚未提交")}</td>
+                  <td>${escapeHtml(record.reviewDecision || "待验收")}</td>
+                </tr>
+              `,
+            ).join("") || '<tr><td colspan="6"><div class="empty-state">暂无处置记录</div></td></tr>'}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  `;
+}
+
 function fieldRectify(workOrderId) {
   const workOrder =
     WORK_ORDERS.find((item) => item.id === workOrderId) ||
@@ -312,18 +358,24 @@ function fieldRectify(workOrderId) {
 }
 
 const pages = {
-  "field-tasks": fieldTasks,
   "field-route": fieldRoute,
   "field-flight": fieldFlight,
   "field-records": fieldRecords,
   "field-rectify": fieldRectify,
+  "field-rectification-records": fieldRectificationRecords,
 };
 
-export function renderFieldPage(pageId, { rectificationWorkOrderId } = {}) {
+export function renderFieldPage(pageId, {
+  rectificationWorkOrderId,
+  fieldPosition = "pilot",
+} = {}) {
+  if (pageId === "field-tasks") {
+    return fieldTasks(fieldPosition);
+  }
   if (pageId === "field-rectify") {
     return fieldRectify(rectificationWorkOrderId);
   }
-  return (pages[pageId] || fieldTasks)();
+  return (pages[pageId] || (() => fieldTasks(fieldPosition)))();
 }
 
 function renderRouteOverlay() {

@@ -54,6 +54,7 @@ db.exec(`
     name TEXT NOT NULL,
     department TEXT NOT NULL,
     role TEXT NOT NULL CHECK (role IN ('leader', 'operations', 'field')),
+    field_position TEXT CHECK (field_position IN ('pilot', 'rectifier') OR field_position IS NULL),
     password_hash TEXT NOT NULL,
     salt TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'active',
@@ -333,6 +334,7 @@ db.exec(`
     id TEXT PRIMARY KEY,
     audience_role TEXT,
     audience_user_id TEXT,
+    audience_department TEXT,
     type TEXT NOT NULL,
     title TEXT NOT NULL,
     message TEXT NOT NULL,
@@ -357,6 +359,19 @@ db.exec(`
     value TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );
+`);
+
+const userColumns = db.prepare("PRAGMA table_info(users)").all();
+if (!userColumns.some((column) => column.name === "field_position")) {
+  db.exec("ALTER TABLE users ADD COLUMN field_position TEXT");
+}
+const notificationColumns = db.prepare("PRAGMA table_info(notifications)").all();
+if (!notificationColumns.some((column) => column.name === "audience_department")) {
+  db.exec("ALTER TABLE notifications ADD COLUMN audience_department TEXT");
+}
+db.exec(`
+  CREATE INDEX IF NOT EXISTS notifications_department_idx
+  ON notifications(audience_role, audience_department, status, created_at DESC);
 `);
 
 function nowIso() {
@@ -569,6 +584,33 @@ function insertSeedBusinessData() {
 }
 
 export function initializeDatabase() {
+  db.prepare(`
+    UPDATE users SET field_position = 'pilot'
+    WHERE role = 'field' AND (field_position IS NULL OR field_position = '')
+      AND department = '现场执行组'
+  `).run();
+  db.prepare(`
+    UPDATE users SET field_position = 'rectifier'
+    WHERE role = 'field' AND (field_position IS NULL OR field_position = '')
+      AND department IN (
+        '城管部门', '市政设施部门', '排水防涝部门',
+        '交通设施部门', '市容环卫部门', '社区 / 园区管理单位'
+      )
+  `).run();
+  db.prepare(`
+    UPDATE users SET field_position = NULL
+    WHERE role IN ('leader', 'operations')
+  `).run();
+  db.prepare(`
+    UPDATE work_orders SET department = CASE department
+      WHEN '城管' THEN '城管部门'
+      WHEN '市政' THEN '市政设施部门'
+      WHEN '排水' THEN '排水防涝部门'
+      WHEN '交通' THEN '交通设施部门'
+      WHEN '环卫' THEN '市容环卫部门'
+      ELSE department
+    END, updated_at = ?
+  `).run(nowIso());
   insertSeedDepartments();
   if (process.env.KXZA_SEED_DEMO !== "false") {
     insertSeedBusinessData();

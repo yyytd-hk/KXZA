@@ -21,6 +21,7 @@ export const API_ENDPOINTS = {
   workOrders: "/api/work-orders",
   verifications: "/api/verification-tasks",
   fieldTasks: "/api/field/my-tasks",
+  rectificationRecords: "/api/field/rectification-records",
   routePlans: "/api/route-plans",
   sorties: "/api/sorties",
   uploadEvidence: "/api/files/evidence",
@@ -95,7 +96,16 @@ export const api = {
     });
   },
 
-  async register({ username, name, department, password, role, captchaId, captchaCode }) {
+  async register({
+    username,
+    name,
+    department,
+    password,
+    role,
+    fieldPosition,
+    captchaId,
+    captchaCode,
+  }) {
     return request(API_ENDPOINTS.register, {
       method: "POST",
       body: JSON.stringify({
@@ -104,6 +114,7 @@ export const api = {
         department,
         password,
         role,
+        fieldPosition,
         captchaId,
         captchaCode,
       }),
@@ -224,6 +235,10 @@ export const api = {
 
   async getFieldTasks() {
     return request(API_ENDPOINTS.fieldTasks);
+  },
+
+  async getRectificationRecords() {
+    return request(API_ENDPOINTS.rectificationRecords);
   },
 
   async getFlightRecords() {

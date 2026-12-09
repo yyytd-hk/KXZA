@@ -59,7 +59,20 @@ class HttpError extends Error {
 
 const PASSWORD_PATTERN = /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{6,}$/;
 const USERNAME_PATTERN = /^[A-Za-z][A-Za-z0-9_]{3,23}$/;
-const SELF_REGISTER_ROLES = new Set(["operations", "field"]);
+const REGISTER_ROLES = new Set(["leader", "operations", "field"]);
+const FIXED_DEPARTMENTS = {
+  leader: "城市运行管理中心",
+  operations: "市政巡检运营组",
+  pilot: "现场执行组",
+};
+const RESPONSIBILITY_DEPARTMENTS = new Set([
+  "城管部门",
+  "市政设施部门",
+  "排水防涝部门",
+  "交通设施部门",
+  "市容环卫部门",
+  "社区 / 园区管理单位",
+]);
 
 function validatePassword(password) {
   return typeof password === "string" && PASSWORD_PATTERN.test(password);
@@ -69,12 +82,50 @@ function validateUsername(username) {
   return typeof username === "string" && USERNAME_PATTERN.test(username);
 }
 
-function departmentExists(name) {
-  return Boolean(
-    db
-      .prepare("SELECT 1 FROM departments WHERE name = ? AND status = 'active'")
-      .get(String(name || "")),
-  );
+function resolveAccountAssignment(role, fieldPosition, requestedDepartment = "") {
+  if (!REGISTER_ROLES.has(role)) {
+    throw new HttpError(400, "请选择有效的注册身份", "INVALID_ROLE");
+  }
+  if (role === "leader") {
+    return {
+      department: FIXED_DEPARTMENTS.leader,
+      fieldPosition: null,
+    };
+  }
+  if (role === "operations") {
+    return {
+      department: FIXED_DEPARTMENTS.operations,
+      fieldPosition: null,
+    };
+  }
+  if (fieldPosition === "pilot") {
+    return {
+      department: FIXED_DEPARTMENTS.pilot,
+      fieldPosition: "pilot",
+    };
+  }
+  if (fieldPosition === "rectifier") {
+    const department = String(requestedDepartment || "").trim();
+    if (!RESPONSIBILITY_DEPARTMENTS.has(department)) {
+      throw new HttpError(
+        400,
+        "部门整改人员只能选择责任部门",
+        "INVALID_RECTIFIER_DEPARTMENT",
+      );
+    }
+    return {
+      department,
+      fieldPosition: "rectifier",
+    };
+  }
+  throw new HttpError(400, "现场执行必须选择飞手或部门整改人员", "INVALID_FIELD_POSITION");
+}
+
+function fieldPositionLabel(fieldPosition) {
+  return {
+    pilot: "飞手",
+    rectifier: "部门整改人员",
+  }[fieldPosition] || null;
 }
 
 async function hashPassword(password, salt = randomBytes(16).toString("hex")) {
@@ -98,6 +149,8 @@ function publicUser(user) {
     name: user.name,
     department: user.department,
     role: user.role,
+    fieldPosition: user.fieldPosition || null,
+    fieldPositionLabel: fieldPositionLabel(user.fieldPosition),
     roleLabel: {
       leader: "管理领导",
       operations: "业务运营",
@@ -115,6 +168,7 @@ function mapDatabaseUser(row) {
     name: row.name,
     department: row.department,
     role: row.role,
+    fieldPosition: row.field_position || null,
     passwordHash: row.password_hash,
     salt: row.salt,
     status: row.status,
@@ -135,32 +189,33 @@ function activeUserCount() {
 
 async function migrateOrSeedUsers() {
   const existingCount = Number(db.prepare("SELECT COUNT(*) AS count FROM users").get().count);
-  if (existingCount > 0) return;
-
-  if (existsSync(usersFile)) {
+  if (existingCount === 0 && existsSync(usersFile)) {
     const legacyUsers = JSON.parse(await readFile(usersFile, "utf8"));
     const insert = db.prepare(`
       INSERT OR IGNORE INTO users (
-        id, username, name, department, role, password_hash, salt, status,
-        created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        id, username, name, department, role, field_position, password_hash,
+        salt, status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (const user of legacyUsers) {
+      const fieldPosition =
+        user.role === "field"
+          ? user.fieldPosition ||
+            (RESPONSIBILITY_DEPARTMENTS.has(user.department) ? "rectifier" : "pilot")
+          : null;
       insert.run(
         user.id,
         user.username,
         user.name,
         user.department,
         user.role,
+        fieldPosition,
         user.passwordHash,
         user.salt,
         user.status || "active",
         user.createdAt || new Date().toISOString(),
         user.updatedAt || new Date().toISOString(),
       );
-    }
-    if (Number(db.prepare("SELECT COUNT(*) AS count FROM users").get().count) > 0) {
-      return;
     }
   }
 
@@ -171,6 +226,7 @@ async function migrateOrSeedUsers() {
       name: "林主任",
       department: "城市运行管理中心",
       role: "leader",
+      fieldPosition: null,
     },
     {
       username: "operator01",
@@ -178,6 +234,7 @@ async function migrateOrSeedUsers() {
       name: "周运营",
       department: "市政巡检运营组",
       role: "operations",
+      fieldPosition: null,
     },
     {
       username: "field01",
@@ -185,17 +242,32 @@ async function migrateOrSeedUsers() {
       name: "王飞手",
       department: "现场执行组",
       role: "field",
+      fieldPosition: "pilot",
+    },
+    {
+      username: "rectifier01",
+      password: "Rectify01",
+      name: "赵整改",
+      department: "市政设施部门",
+      role: "field",
+      fieldPosition: "rectifier",
     },
   ];
 
   const now = new Date().toISOString();
   const insert = db.prepare(`
     INSERT INTO users (
-      id, username, name, department, role, password_hash, salt, status,
-      created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
+      id, username, name, department, role, field_position, password_hash,
+      salt, status, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
   `);
-  for (const definition of seedDefinitions) {
+  const accountsToInsert =
+    Number(db.prepare("SELECT COUNT(*) AS count FROM users").get().count) === 0
+      ? seedDefinitions
+      : process.env.KXZA_SEED_DEMO === "false"
+        ? []
+        : seedDefinitions.filter((definition) => !findUserByUsername(definition.username));
+  for (const definition of accountsToInsert) {
     const password = await hashPassword(definition.password);
     insert.run(
       randomUUID(),
@@ -203,6 +275,7 @@ async function migrateOrSeedUsers() {
       definition.name,
       definition.department,
       definition.role,
+      definition.fieldPosition,
       password.hash,
       password.salt,
       now,
@@ -481,13 +554,6 @@ async function handleApi(request, response) {
   if (method === "POST" && url.pathname === "/api/auth/register") {
     const body = await readJsonBody(request);
     verifyCaptcha(body.captchaId, body.captchaCode);
-    if (!SELF_REGISTER_ROLES.has(body.role)) {
-      throw new HttpError(
-        403,
-        "管理领导账号不能自主注册，请联系系统管理员",
-        "ROLE_REGISTRATION_FORBIDDEN",
-      );
-    }
     if (!validateUsername(body.username)) {
       throw new HttpError(
         400,
@@ -506,13 +572,14 @@ async function handleApi(request, response) {
       throw new HttpError(409, "该账号已存在", "USERNAME_EXISTS");
     }
     const name = String(body.name || "").trim();
-    const department = String(body.department || "").trim();
     if (name.length < 2 || name.length > 30) {
       throw new HttpError(400, "姓名长度应为 2-30 个字符", "INVALID_NAME");
     }
-    if (!departmentExists(department)) {
-      throw new HttpError(400, "请选择有效的所属部门", "INVALID_DEPARTMENT");
-    }
+    const assignment = resolveAccountAssignment(
+      body.role,
+      body.fieldPosition,
+      body.department,
+    );
 
     const password = await hashPassword(body.password);
     const now = new Date().toISOString();
@@ -520,8 +587,9 @@ async function handleApi(request, response) {
       id: randomUUID(),
       username: body.username,
       name,
-      department,
+      department: assignment.department,
       role: body.role,
+      fieldPosition: assignment.fieldPosition,
       passwordHash: password.hash,
       salt: password.salt,
       status: "active",
@@ -530,15 +598,16 @@ async function handleApi(request, response) {
     };
     db.prepare(`
       INSERT INTO users (
-        id, username, name, department, role, password_hash, salt, status,
-        created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
+        id, username, name, department, role, field_position, password_hash,
+        salt, status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
     `).run(
       user.id,
       user.username,
       user.name,
       user.department,
       user.role,
+      user.fieldPosition,
       user.passwordHash,
       user.salt,
       now,
@@ -581,22 +650,26 @@ async function handleApi(request, response) {
     const { user } = requireCurrentUser(request);
     const body = await readJsonBody(request);
     const name = String(body.name || "").trim();
-    const department = String(body.department || "").trim();
     if (name.length < 2 || name.length > 30) {
       throw new HttpError(400, "姓名长度应为 2-30 个字符", "INVALID_NAME");
     }
-    if (!departmentExists(department)) {
-      throw new HttpError(400, "请选择有效的所属部门", "INVALID_DEPARTMENT");
-    }
+    const assignment = resolveAccountAssignment(
+      user.role,
+      user.fieldPosition,
+      body.department || user.department,
+    );
     user.name = name;
-    user.department = department;
+    user.department = assignment.department;
+    user.fieldPosition = assignment.fieldPosition;
     user.updatedAt = new Date().toISOString();
     db.prepare(`
-      UPDATE users SET name = ?, department = ?, updated_at = ? WHERE id = ?
-    `).run(name, department, user.updatedAt, user.id);
+      UPDATE users SET name = ?, department = ?, field_position = ?, updated_at = ?
+      WHERE id = ?
+    `).run(name, user.department, user.fieldPosition, user.updatedAt, user.id);
     writeAudit(request, { user }, "account.profile.update", "user", user.id, {
       name,
-      department,
+      department: user.department,
+      fieldPosition: user.fieldPosition,
     });
     success(response, publicUser(user));
     return;

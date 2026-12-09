@@ -85,6 +85,14 @@ const SUPPORTED_COORDINATE_SYSTEMS = new Set(["WGS84", "GCJ02", "CGCS2000"]);
 const MAX_MAP_FILE_SIZE = 200 * 1024 * 1024;
 const MAX_EVIDENCE_FILE_SIZE = 50 * 1024 * 1024;
 const PRIORITIES = new Set(["S0", "S1", "S2", "S3"]);
+const RESPONSIBILITY_DEPARTMENTS = new Set([
+  "城管部门",
+  "市政设施部门",
+  "排水防涝部门",
+  "交通设施部门",
+  "市容环卫部门",
+  "社区 / 园区管理单位",
+]);
 
 function nowIso() {
   return new Date().toISOString();
@@ -116,6 +124,18 @@ function requireRoles(currentUser, allowedRoles) {
   const user = requireUser(currentUser);
   if (!allowedRoles.includes(user.role)) {
     throw new BusinessApiError(403, "当前身份无权执行该操作", "FORBIDDEN");
+  }
+  return user;
+}
+
+function requireFieldPosition(currentUser, allowedPositions) {
+  const user = requireRoles(currentUser, ["field"]);
+  if (!allowedPositions.includes(user.fieldPosition)) {
+    throw new BusinessApiError(
+      403,
+      "当前现场岗位无权执行该操作",
+      "FIELD_POSITION_FORBIDDEN",
+    );
   }
   return user;
 }
@@ -182,6 +202,7 @@ export function writeAudit(
 function createNotification({
   audienceRole = null,
   audienceUserId = null,
+  audienceDepartment = null,
   type,
   title,
   message,
@@ -191,13 +212,14 @@ function createNotification({
   const id = newId("NOTICE");
   db.prepare(`
     INSERT INTO notifications (
-      id, audience_role, audience_user_id, type, title, message,
+      id, audience_role, audience_user_id, audience_department, type, title, message,
       resource_type, resource_id, status, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'unread', ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'unread', ?)
   `).run(
     id,
     audienceRole,
     audienceUserId,
+    audienceDepartment,
     type,
     title,
     message,
@@ -225,6 +247,11 @@ function mapUser(row) {
     department: row.department,
     role: row.role,
     roleLabel: ROLE_LABELS[row.role],
+    fieldPosition: row.field_position || null,
+    fieldPositionLabel: {
+      pilot: "飞手",
+      rectifier: "部门整改人员",
+    }[row.field_position] || null,
     status: row.status,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -252,6 +279,7 @@ function mapNotification(row) {
     id: row.id,
     audienceRole: row.audience_role,
     audienceUserId: row.audience_user_id,
+    audienceDepartment: row.audience_department,
     type: row.type,
     title: row.title,
     message: row.message,
@@ -485,6 +513,28 @@ function performancePayload() {
 }
 
 function fieldTaskPayload(user) {
+  if (user.fieldPosition === "rectifier") {
+    return db
+      .prepare(`
+        SELECT * FROM work_orders
+        WHERE department = ? AND board_column <> 'closed'
+        ORDER BY priority, updated_at DESC
+      `)
+      .all(user.department)
+      .map((row) => ({
+        id: row.id,
+        title: row.title,
+        kind: "整改任务",
+        kindTone: "orange",
+        priority: row.priority,
+        deadline: row.deadline,
+        deadlineTone: row.deadline_tone,
+        detail: `${row.department} · ${row.owner}`,
+        action: row.board_column === "todo" ? "接单整改" : "立即反馈",
+        page: "field-rectify",
+      }));
+  }
+
   const rows = db
     .prepare(`
       SELECT * FROM tasks
@@ -509,26 +559,7 @@ function fieldTaskPayload(user) {
         : "设计航线",
     page: "field-route",
   }));
-  const workOrders = db
-    .prepare(`
-      SELECT * FROM work_orders
-      WHERE board_column <> 'closed'
-      ORDER BY priority, updated_at DESC
-    `)
-    .all()
-    .map((row) => ({
-      id: row.id,
-      title: row.title,
-      kind: "整改任务",
-      kindTone: "orange",
-      priority: row.priority,
-      deadline: row.deadline,
-      deadlineTone: row.deadline_tone,
-      detail: `${row.department} · ${row.owner}`,
-      action: "立即反馈",
-      page: "field-rectify",
-    }));
-  return [...flightTasks, ...workOrders];
+  return flightTasks;
 }
 
 function parseDataUrlFile(value) {
@@ -733,7 +764,7 @@ async function inspectUploadedMapFile(uploaded, extension) {
 }
 
 async function handleEvidenceUpload({ request, response, currentUser, success }) {
-  const user = requireRoles(currentUser, ["field", "operations"]);
+  const user = requireRoles(currentUser, ["field"]);
   const contentType = String(request.headers["content-type"] || "");
   let body = null;
   let uploaded = null;
@@ -768,6 +799,37 @@ async function handleEvidenceUpload({ request, response, currentUser, success })
     });
     uploaded = await saveUploadedFile(pseudoFile, EVIDENCE_DIRECTORY, MAX_EVIDENCE_FILE_SIZE);
     originalFileName = pseudoFile.name;
+  }
+
+  try {
+    if (body.workOrderId) {
+      if (user.fieldPosition !== "rectifier") {
+        throw new BusinessApiError(
+          403,
+          "整改证据必须由责任部门整改人员上传",
+          "FIELD_POSITION_FORBIDDEN",
+        );
+      }
+      const workOrder = db
+        .prepare("SELECT department FROM work_orders WHERE id = ?")
+        .get(body.workOrderId);
+      if (!workOrder || workOrder.department !== user.department) {
+        throw new BusinessApiError(
+          403,
+          "只能上传本部门工单的整改证据",
+          "WORK_ORDER_DEPARTMENT_FORBIDDEN",
+        );
+      }
+    } else if (body.eventId && user.fieldPosition !== "pilot") {
+      throw new BusinessApiError(
+        403,
+        "原始事件证据应由飞手上传",
+        "FIELD_POSITION_FORBIDDEN",
+      );
+    }
+  } catch (error) {
+    await unlink(uploaded.targetPath).catch(() => {});
+    throw error;
   }
 
   const id = newId("FILE");
@@ -824,12 +886,17 @@ function handleEvidenceDownload({ url, response, currentUser }) {
   if (!row) {
     throw new BusinessApiError(404, "证据文件不存在", "FILE_NOT_FOUND");
   }
-  if (
-    user.role === "field" &&
-    row.uploaded_by !== user.id &&
-    row.work_order_id == null
-  ) {
-    throw new BusinessApiError(403, "当前账号无权查看该证据", "FORBIDDEN");
+  if (user.role === "field") {
+    let permitted = row.uploaded_by === user.id;
+    if (!permitted && user.fieldPosition === "rectifier" && row.work_order_id) {
+      const workOrder = db
+        .prepare("SELECT department FROM work_orders WHERE id = ?")
+        .get(row.work_order_id);
+      permitted = workOrder?.department === user.department;
+    }
+    if (!permitted) {
+      throw new BusinessApiError(403, "当前账号无权查看该证据", "FORBIDDEN");
+    }
   }
   const filePath = join(EVIDENCE_DIRECTORY, row.stored_name);
   if (!existsSync(filePath) || !statSync(filePath).isFile()) {
@@ -1035,6 +1102,7 @@ function handleTaskRoutes({ method, url, request, response, success, readJsonBod
       writeAudit(request, currentUser, "task.dispatch", "task", dispatchMatch[1], { owner });
       createNotification({
         audienceRole: "field",
+        audienceDepartment: "现场执行组",
         type: "task_dispatched",
         title: "收到新的巡检任务",
         message: `任务 ${dispatchMatch[1]} 已下发，请设计航线并执行。`,
@@ -1048,7 +1116,7 @@ function handleTaskRoutes({ method, url, request, response, success, readJsonBod
 
   const claimMatch = url.pathname.match(/^\/api\/tasks\/([^/]+)\/claim$/);
   if (claimMatch && method === "POST") {
-    const user = requireRoles(currentUser, ["field"]);
+    const user = requireFieldPosition(currentUser, ["pilot"]);
     const task = db.prepare("SELECT * FROM tasks WHERE id = ?").get(claimMatch[1]);
     if (!task) {
       throw new BusinessApiError(404, "任务不存在", "TASK_NOT_FOUND");
@@ -1086,7 +1154,14 @@ function handleTaskRoutes({ method, url, request, response, success, readJsonBod
   const statusMatch = url.pathname.match(/^\/api\/tasks\/([^/]+)\/status$/);
   if (statusMatch && method === "PATCH") {
     return readJsonBody(request).then((body) => {
-      requireRoles(currentUser, ["operations", "field"]);
+      const user = requireRoles(currentUser, ["operations", "field"]);
+      if (user.role === "field" && user.fieldPosition !== "pilot") {
+        throw new BusinessApiError(
+          403,
+          "只有飞手可以更新飞行任务状态",
+          "FIELD_POSITION_FORBIDDEN",
+        );
+      }
       const status = requireText(body.status, "任务状态", { max: 40 });
       const tone = String(body.statusTone || (status === "已完成" ? "green" : "blue"));
       const result = db.prepare(
@@ -1188,10 +1263,24 @@ function handleWorkOrderRoutes({
   currentUser,
 }) {
   if (method === "GET" && url.pathname === "/api/work-orders") {
-    requireRoles(currentUser, ["leader", "operations", "field"]);
-    const rows = db
-      .prepare("SELECT * FROM work_orders ORDER BY priority, updated_at DESC")
-      .all();
+    const user = requireRoles(currentUser, ["leader", "operations", "field"]);
+    if (user.role === "field" && user.fieldPosition !== "rectifier") {
+      throw new BusinessApiError(
+        403,
+        "飞手不能查看部门整改工单",
+        "FIELD_POSITION_FORBIDDEN",
+      );
+    }
+    const rows =
+      user.role === "field"
+        ? db
+            .prepare(
+              "SELECT * FROM work_orders WHERE department = ? ORDER BY priority, updated_at DESC",
+            )
+            .all(user.department)
+        : db
+            .prepare("SELECT * FROM work_orders ORDER BY priority, updated_at DESC")
+            .all();
     success(response, rows.map(mapWorkOrder));
     return true;
   }
@@ -1201,6 +1290,14 @@ function handleWorkOrderRoutes({
       const user = requireRoles(currentUser, ["operations"]);
       const id = body.id || newId("WO");
       const now = nowIso();
+      const department = requireText(body.department, "责任部门", { max: 80 });
+      if (!RESPONSIBILITY_DEPARTMENTS.has(department)) {
+        throw new BusinessApiError(
+          400,
+          "请选择有效的责任部门",
+          "INVALID_RESPONSIBILITY_DEPARTMENT",
+        );
+      }
       db.prepare(`
         INSERT INTO work_orders (
           id, event_id, title, priority, department, owner, status, board_column,
@@ -1211,7 +1308,7 @@ function handleWorkOrderRoutes({
         body.eventId || null,
         requireText(body.title, "工单名称", { max: 120 }),
         requirePriority(body.priority),
-        requireText(body.department, "责任部门", { max: 80 }),
+        department,
         String(body.owner || "待分配"),
         String(body.status || "待接单"),
         String(body.column || "todo"),
@@ -1223,6 +1320,7 @@ function handleWorkOrderRoutes({
       writeAudit(request, currentUser, "workorder.create", "work_order", id);
       createNotification({
         audienceRole: "field",
+        audienceDepartment: department,
         type: "work_order_created",
         title: "收到新的整改工单",
         message: `${id} ${body.title}`,
@@ -1240,12 +1338,18 @@ function handleWorkOrderRoutes({
 
   const workOrderDetailMatch = url.pathname.match(/^\/api\/work-orders\/([^/]+)$/);
   if (workOrderDetailMatch && method === "GET") {
-    requireRoles(currentUser, ["leader", "operations", "field"]);
+    const user = requireRoles(currentUser, ["leader", "operations", "field"]);
     const row = db
       .prepare("SELECT * FROM work_orders WHERE id = ?")
       .get(workOrderDetailMatch[1]);
     if (!row) {
       throw new BusinessApiError(404, "工单不存在", "WORK_ORDER_NOT_FOUND");
+    }
+    if (
+      user.role === "field" &&
+      (user.fieldPosition !== "rectifier" || row.department !== user.department)
+    ) {
+      throw new BusinessApiError(403, "当前账号无权查看该工单", "FORBIDDEN");
     }
     success(response, mapWorkOrder(row));
     return true;
@@ -1266,7 +1370,10 @@ function handleWorkOrderRoutes({
     const now = nowIso();
 
     if (action === "accept") {
-      requireRoles(currentUser, ["field", "operations"]);
+      const user = requireFieldPosition(currentUser, ["rectifier"]);
+      if (workOrder.department !== user.department) {
+        throw new BusinessApiError(403, "只能接收本部门工单", "WORK_ORDER_DEPARTMENT_FORBIDDEN");
+      }
       db.prepare(`
         UPDATE work_orders SET status = '整改中', board_column = 'doing', updated_at = ?
         WHERE id = ?
@@ -1277,7 +1384,10 @@ function handleWorkOrderRoutes({
     }
 
     if (action === "rectification") {
-      requireRoles(currentUser, ["field", "operations"]);
+      const user = requireFieldPosition(currentUser, ["rectifier"]);
+      if (workOrder.department !== user.department) {
+        throw new BusinessApiError(403, "只能提交本部门整改证据", "WORK_ORDER_DEPARTMENT_FORBIDDEN");
+      }
       const note = requireText(body.note, "整改说明", { min: 2, max: 500 });
       const evidenceIds = Array.isArray(body.evidenceFileIds) ? body.evidenceFileIds : [];
       db.prepare(`
@@ -1294,8 +1404,8 @@ function handleWorkOrderRoutes({
       );
       for (const fileId of evidenceIds) {
         db.prepare(
-          "UPDATE evidence_files SET work_order_id = ?, event_id = ? WHERE id = ?",
-        ).run(workOrderId, workOrder.event_id || null, String(fileId));
+          "UPDATE evidence_files SET work_order_id = ?, event_id = ? WHERE id = ? AND uploaded_by = ?",
+        ).run(workOrderId, workOrder.event_id || null, String(fileId), user.id);
       }
       writeAudit(request, currentUser, "workorder.rectification", "work_order", workOrderId, {
         note,
@@ -1420,6 +1530,7 @@ function handleWorkOrderRoutes({
       } else if (decision === "RETURN") {
         createNotification({
           audienceRole: "field",
+          audienceDepartment: workOrder.department,
           type: "rectification_returned",
           title: "整改证据被退回",
           message: `工单 ${workOrderId} 需要补充现场照片或视频。`,
@@ -1752,7 +1863,14 @@ function handleOperationsRoutes({
 
 function handleMapRoutes({ method, url, request, response, success, readJsonBody, currentUser }) {
   if (method === "GET" && url.pathname === "/api/map-layers") {
-    requireRoles(currentUser, ["operations", "field"]);
+    const user = requireRoles(currentUser, ["operations", "field"]);
+    if (user.role === "field" && user.fieldPosition !== "pilot") {
+      throw new BusinessApiError(
+        403,
+        "部门整改人员不进入地图和航线功能",
+        "FIELD_POSITION_FORBIDDEN",
+      );
+    }
     success(
       response,
       db.prepare("SELECT * FROM map_layers ORDER BY updated_at DESC").all().map(mapMapLayer),
@@ -1900,9 +2018,43 @@ function handleFieldRoutes({
     return true;
   }
 
+  if (method === "GET" && url.pathname === "/api/field/rectification-records") {
+    const user = requireFieldPosition(currentUser, ["rectifier"]);
+    const rows = db
+      .prepare(`
+        SELECT * FROM work_orders
+        WHERE department = ?
+        ORDER BY updated_at DESC
+      `)
+      .all(user.department);
+    success(
+      response,
+      rows.map((row) => ({
+        ...mapWorkOrder(row),
+        submittedAt: row.submitted_at,
+        reviewDecision: row.review_decision,
+        reviewComment: row.review_comment,
+      })),
+    );
+    return true;
+  }
+
   const fieldTaskMatch = url.pathname.match(/^\/api\/field\/my-tasks\/([^/]+)$/);
   if (fieldTaskMatch && method === "GET") {
-    requireRoles(currentUser, ["field"]);
+    const user = requireRoles(currentUser, ["field"]);
+    if (user.fieldPosition === "rectifier") {
+      const workOrder = db
+        .prepare("SELECT * FROM work_orders WHERE id = ? AND department = ?")
+        .get(fieldTaskMatch[1], user.department);
+      if (!workOrder) {
+        throw new BusinessApiError(404, "工单不存在", "WORK_ORDER_NOT_FOUND");
+      }
+      success(response, {
+        type: "work_order",
+        workOrder: mapWorkOrder(workOrder),
+      });
+      return true;
+    }
     const task = db.prepare("SELECT * FROM tasks WHERE id = ?").get(fieldTaskMatch[1]);
     if (task) {
       success(response, {
@@ -1912,21 +2064,18 @@ function handleFieldRoutes({
       });
       return true;
     }
-    const workOrder = db
-      .prepare("SELECT * FROM work_orders WHERE id = ?")
-      .get(fieldTaskMatch[1]);
-    if (workOrder) {
-      success(response, {
-        type: "work_order",
-        workOrder: mapWorkOrder(workOrder),
-      });
-      return true;
-    }
     throw new BusinessApiError(404, "任务不存在", "TASK_NOT_FOUND");
   }
 
   if (method === "GET" && url.pathname === "/api/sorties") {
-    requireRoles(currentUser, ["field", "operations", "leader"]);
+    const user = requireRoles(currentUser, ["field", "operations", "leader"]);
+    if (user.role === "field" && user.fieldPosition !== "pilot") {
+      throw new BusinessApiError(
+        403,
+        "只有飞手可以查看飞行架次",
+        "FIELD_POSITION_FORBIDDEN",
+      );
+    }
     success(
       response,
       db.prepare("SELECT * FROM sorties ORDER BY flight_date DESC").all().map(mapSortie),
@@ -1936,7 +2085,7 @@ function handleFieldRoutes({
 
   if (method === "POST" && url.pathname === "/api/route-plans") {
     return readJsonBody(request).then((body) => {
-      const user = requireRoles(currentUser, ["field"]);
+      const user = requireFieldPosition(currentUser, ["pilot"]);
       const taskId = requireText(body.taskId, "任务编号", { max: 80 });
       const waypoints = Array.isArray(body.waypoints) ? body.waypoints : [];
       if (!waypoints.length) {
@@ -1978,7 +2127,7 @@ function handleFieldRoutes({
 
   const routeValidateMatch = url.pathname.match(/^\/api\/route-plans\/([^/]+)\/validate$/);
   if (routeValidateMatch && method === "POST") {
-    requireRoles(currentUser, ["field"]);
+    requireFieldPosition(currentUser, ["pilot"]);
     const row = db
       .prepare("SELECT * FROM route_plans WHERE id = ?")
       .get(routeValidateMatch[1]);
@@ -2021,7 +2170,7 @@ function handleFieldRoutes({
 
   const routeFreezeMatch = url.pathname.match(/^\/api\/route-plans\/([^/]+)\/freeze$/);
   if (routeFreezeMatch && method === "POST") {
-    requireRoles(currentUser, ["field"]);
+    requireFieldPosition(currentUser, ["pilot"]);
     const row = db
       .prepare("SELECT * FROM route_plans WHERE id = ?")
       .get(routeFreezeMatch[1]);
@@ -2037,7 +2186,7 @@ function handleFieldRoutes({
 
   const missionMatch = url.pathname.match(/^\/api\/sorties\/([^/]+)\/mission$/);
   if (missionMatch && method === "POST") {
-    requireRoles(currentUser, ["field"]);
+    requireFieldPosition(currentUser, ["pilot"]);
     throw new BusinessApiError(
       503,
       "飞机和飞控协议尚未完成，当前不能上传真实任务",
@@ -2049,7 +2198,14 @@ function handleFieldRoutes({
     /^\/api\/sorties\/([^/]+)\/telemetry$/,
   );
   if (telemetryMatch && method === "GET") {
-    requireRoles(currentUser, ["field", "operations", "leader"]);
+    const user = requireRoles(currentUser, ["field", "operations", "leader"]);
+    if (user.role === "field" && user.fieldPosition !== "pilot") {
+      throw new BusinessApiError(
+        403,
+        "只有飞手可以查看飞行遥测",
+        "FIELD_POSITION_FORBIDDEN",
+      );
+    }
     throw new BusinessApiError(
       503,
       "飞机尚未完成，当前没有真实遥测数据",
@@ -2059,7 +2215,7 @@ function handleFieldRoutes({
 
   const abortMatch = url.pathname.match(/^\/api\/sorties\/([^/]+)\/abort$/);
   if (abortMatch && method === "POST") {
-    requireRoles(currentUser, ["field"]);
+    requireFieldPosition(currentUser, ["pilot"]);
     throw new BusinessApiError(
       503,
       "飞机尚未完成，当前不能发送中止指令",
@@ -2079,7 +2235,14 @@ function handleVerificationRoutes({
   currentUser,
 }) {
   if (method === "GET" && url.pathname === "/api/verification-tasks") {
-    requireRoles(currentUser, ["leader", "operations", "field"]);
+    const user = requireRoles(currentUser, ["leader", "operations", "field"]);
+    if (user.role === "field" && user.fieldPosition !== "pilot") {
+      throw new BusinessApiError(
+        403,
+        "只有飞手可以查看无人机复检任务",
+        "FIELD_POSITION_FORBIDDEN",
+      );
+    }
     const rows = db
       .prepare("SELECT * FROM verification_tasks ORDER BY requested_at DESC")
       .all();
@@ -2271,12 +2434,18 @@ function handleNotificationRoutes({ method, url, response, success, currentUser 
     const rows = db
       .prepare(`
         SELECT * FROM notifications
-        WHERE (audience_user_id = ? OR audience_role = ?)
+        WHERE (
+          audience_user_id = ?
+          OR (
+            audience_role = ?
+            AND (audience_department IS NULL OR audience_department = ?)
+          )
+        )
           AND (? IS NULL OR status = ?)
         ORDER BY created_at DESC
         LIMIT 200
       `)
-      .all(user.id, user.role, status || null, status || null);
+      .all(user.id, user.role, user.department, status || null, status || null);
     success(response, rows.map(mapNotification));
     return true;
   }
@@ -2334,9 +2503,14 @@ function handleEvidenceListRoute({ method, url, response, success, currentUser }
     clauses.push("event_id = ?");
     parameters.push(eventId);
   }
-  if (user.role === "field") {
+  if (user.role === "field" && user.fieldPosition === "pilot") {
     clauses.push("uploaded_by = ?");
     parameters.push(user.id);
+  } else if (user.role === "field" && user.fieldPosition === "rectifier") {
+    clauses.push(
+      "work_order_id IN (SELECT id FROM work_orders WHERE department = ?)",
+    );
+    parameters.push(user.department);
   }
   const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
   const rows = db
