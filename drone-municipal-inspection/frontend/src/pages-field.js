@@ -3,6 +3,7 @@ import {
   FLIGHT_TASKS,
   ROUTE_DEFAULT_POINTS,
   ROUTE_ROIS,
+  WORK_ORDERS,
 } from "./data.js";
 import {
   escapeHtml,
@@ -23,7 +24,7 @@ function fieldTasks() {
   return `
     ${pageHead(
       "我的任务",
-      "飞手与整改人员共用现场执行入口，按账号权限和任务类型显示可操作页面。",
+      "业务运营统一下发到现场执行组；飞手先接单，再归入个人任务并进入航线设计。",
       `<span class="status-pill status-blue">演示账号：飞行 + 整改</span>`,
     )}
     <div class="tabs" role="tablist" aria-label="任务类型">
@@ -38,7 +39,7 @@ function fieldTasks() {
     <section class="card" style="margin-top:16px">
       <div class="card-body">
         <div class="page-note">
-          <strong>身份合并原则：</strong>登录身份统一为“现场执行”；飞行、复检、整改是任务类型，不是新的登录身份。账号权限可限制只看到其中一类任务。
+          <strong>接单规则：</strong>登录身份统一为“现场执行”；任务池中的任务由飞手接单，接单后才由个人负责航线设计、执行和整改反馈。
         </div>
       </div>
     </section>
@@ -252,7 +253,11 @@ function fieldRecords() {
   `;
 }
 
-function fieldRectify() {
+function fieldRectify(workOrderId) {
+  const workOrder =
+    WORK_ORDERS.find((item) => item.id === workOrderId) ||
+    WORK_ORDERS.find((item) => item.column !== "closed") ||
+    WORK_ORDERS[0];
   return `
     ${pageHead(
       "整改反馈",
@@ -263,10 +268,10 @@ function fieldRectify() {
       <section class="card">
         <div class="card-head">
           <div>
-            <div class="card-title">清理消防通道临时设施</div>
-            <div class="card-extra">WO-1207-001 · EVT-1207-001</div>
+            <div class="card-title">${escapeHtml(workOrder?.title || "整改任务")}</div>
+            <div class="card-extra">${escapeHtml(workOrder?.id || "—")} · ${escapeHtml(workOrder?.eventId || "未关联事件")}</div>
           </div>
-          ${priorityBadge("S0", true)}
+          ${priorityBadge(workOrder?.priority || "S2", true)}
         </div>
         <div class="card-body">
           <div class="evidence-preview">
@@ -283,12 +288,13 @@ function fieldRectify() {
       </section>
       <div class="stack">
         <section class="card">
-          <div class="card-head"><div class="card-title">工单要求</div><span class="card-extra">剩 42 分钟</span></div>
+          <div class="card-head"><div class="card-title">工单要求</div><span class="card-extra">${escapeHtml(workOrder?.deadline || "待处理")}</span></div>
           <div class="card-body">
             <div class="detail-list">
-              <div class="detail-row"><span>责任部门</span><b>城管</b></div>
-              <div class="detail-row"><span>问题位置</span><b>学苑路 3 号点位</b></div>
-              <div class="detail-row"><span>整改说明</span><b>清理车辆、杂物或临时设施，恢复消防通道净宽</b></div>
+              <div class="detail-row"><span>责任部门</span><b>${escapeHtml(workOrder?.department || "待分配")}</b></div>
+              <div class="detail-row"><span>责任人</span><b>${escapeHtml(workOrder?.owner || "待接单")}</b></div>
+              <div class="detail-row"><span>问题位置</span><b>${escapeHtml(workOrder?.title || "待确认")}</b></div>
+              <div class="detail-row"><span>整改说明</span><b>${escapeHtml(workOrder?.note || "按工单要求完成现场整改并提交证据")}</b></div>
               <div class="detail-row"><span>验收方式</span><b>业务运营现场照片初验</b></div>
               <div class="detail-row"><span>高风险处理</span><b>S0 由管理领导最终确认</b></div>
               <div class="detail-row"><span>补充核验</span><b>证据不足、争议或复发时才转现场/无人机复检</b></div>
@@ -313,7 +319,10 @@ const pages = {
   "field-rectify": fieldRectify,
 };
 
-export function renderFieldPage(pageId) {
+export function renderFieldPage(pageId, { rectificationWorkOrderId } = {}) {
+  if (pageId === "field-rectify") {
+    return fieldRectify(rectificationWorkOrderId);
+  }
   return (pages[pageId] || fieldTasks)();
 }
 

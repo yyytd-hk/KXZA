@@ -17,6 +17,7 @@ import {
 import {
   DATA_DIRECTORY,
   DATABASE_FILE,
+  EXPORT_DIRECTORY,
   db,
 } from "./backend/database.mjs";
 
@@ -443,6 +444,7 @@ async function handleApi(request, response) {
       time: new Date().toISOString(),
       users: activeUserCount(),
       databaseFile: DATABASE_FILE,
+      exportDirectory: EXPORT_DIRECTORY,
       aircraftIntegration: "pending",
       mapIntegration: "pending",
       aiIntegration: "training",

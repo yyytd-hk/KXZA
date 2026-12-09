@@ -129,10 +129,14 @@ try {
   assert.ok(leaderDashboard.risks.length >= 5);
   const leaderExport = await request("/api/exports/leader-daily", {
     method: "POST",
-    body: "{}",
+    body: JSON.stringify({
+      folder: "自定义/日报",
+      fileName: "我的治理日报.csv",
+    }),
   });
-  assert.match(leaderExport.fileName, /治理日报.*\.csv$/);
+  assert.equal(leaderExport.fileName, "我的治理日报.csv");
   assert.ok(leaderExport.path.startsWith(dataDirectory));
+  assert.match(leaderExport.path, /自定义[\\/]日报/);
   assert.equal(existsSync(leaderExport.path), true);
   const auditLogs = await request("/api/audit-logs?limit=20");
   assert.ok(Array.isArray(auditLogs));
@@ -158,17 +162,26 @@ try {
       source: "后端冒烟测试",
       region: "测试片区",
       rois: 1,
-      status: "待飞手规划",
-      statusTone: "blue",
+      status: "待下发",
+      statusTone: "gray",
       deadline: "今日 18:00 前",
       deadlineTone: "warning",
       requirement: "使用测试 ROI 完成流程联调",
-      owner: "王飞手",
+      owner: "待分配",
     }),
   });
   assert.equal(task.title, "后端联调测试任务");
   const taskDetail = await request(`/api/tasks/${encodeURIComponent(task.id)}`);
   assert.equal(taskDetail.id, task.id);
+  const dispatchedTask = await request(
+    `/api/tasks/${encodeURIComponent(task.id)}/dispatch`,
+    {
+      method: "POST",
+      body: JSON.stringify({ owner: "现场执行组" }),
+    },
+  );
+  assert.equal(dispatchedTask.owner, "现场执行组");
+  assert.equal(dispatchedTask.status, "待接单");
 
   const workOrder = await request("/api/work-orders", {
     method: "POST",
@@ -257,7 +270,17 @@ try {
   await logout();
   await login("field", "field01", "Field01");
   const fieldTasks = await request("/api/field/my-tasks");
-  assert.ok(fieldTasks.some((item) => item.id === task.id));
+  const claimableTask = fieldTasks.find((item) => item.id === task.id);
+  assert.equal(claimableTask.action, "接单");
+  const claimedTask = await request(
+    `/api/tasks/${encodeURIComponent(task.id)}/claim`,
+    {
+      method: "POST",
+      body: "{}",
+    },
+  );
+  assert.equal(claimedTask.owner, "王飞手");
+  assert.equal(claimedTask.status, "待飞手规划");
   const fieldNotifications = await request("/api/notifications");
   assert.ok(
     fieldNotifications.some((item) => item.type === "work_order_created"),
@@ -265,10 +288,14 @@ try {
   );
   const sortieExport = await request("/api/exports/sorties", {
     method: "POST",
-    body: "{}",
+    body: JSON.stringify({
+      folder: "自定义/记录",
+      fileName: "我的执行记录.csv",
+    }),
   });
-  assert.match(sortieExport.fileName, /执行记录.*\.csv$/);
+  assert.equal(sortieExport.fileName, "我的执行记录.csv");
   assert.ok(sortieExport.path.startsWith(dataDirectory));
+  assert.match(sortieExport.path, /自定义[\\/]记录/);
   assert.equal(existsSync(sortieExport.path), true);
 
   const route = await request("/api/route-plans", {

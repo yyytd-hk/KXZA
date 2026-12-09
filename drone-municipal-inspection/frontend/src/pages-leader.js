@@ -28,6 +28,9 @@ function leaderDashboard() {
       { code: "S2", count: 7, note: "24 小时内安排 · 3 项整改中" },
       { code: "S3", count: 12, note: "按计划安排 · 无紧急时限" },
     ])}
+    <div class="page-note" style="margin-bottom:14px">
+      <strong>管理边界：</strong>管理领导下达治理目标、督办和重大事项审批，不直接发布飞行任务；业务运营把治理目标转化为 ROI 巡检任务，现场执行组接单执行。
+    </div>
     <div class="dashboard-grid">
       <section class="card">
         <div class="card-head">

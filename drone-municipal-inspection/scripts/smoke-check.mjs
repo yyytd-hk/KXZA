@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -512,11 +512,45 @@ try {
   await evaluate(`document.querySelector("#modal-root [data-modal-close]").click()`);
 
   await evaluate(`document.querySelector('[data-action="export-report"]').click()`);
-  await sleep(450);
+  await sleep(250);
+  const exportWindowChecks = await evaluate(`({
+    title: document.querySelector("#modal-root .modal-head h3")?.textContent || "",
+    hasFolder: Boolean(document.querySelector('#export-form input[name="folder"]')),
+    hasFileName: Boolean(document.querySelector('#export-form input[name="fileName"]')),
+    rootText: document.querySelector("#modal-root .page-note")?.textContent || ""
+  })`);
+  if (
+    !exportWindowChecks.title.includes("导出治理日报") ||
+    !exportWindowChecks.hasFolder ||
+    !exportWindowChecks.hasFileName ||
+    !exportWindowChecks.rootText.includes("data\\exports")
+  ) {
+    const exportDiagnostics = await evaluate(`({
+      buttonExists: Boolean(document.querySelector('[data-action="export-report"]')),
+      modalText: document.querySelector("#modal-root")?.innerText || "",
+      toastText: [...document.querySelectorAll(".toast")].map((item) => item.textContent).join(" ")
+    })`);
+    throw new Error(
+      `Export settings window is incomplete: ${JSON.stringify({
+        ...exportWindowChecks,
+        ...exportDiagnostics,
+      })}`,
+    );
+  }
+  await screenshot("02c-export-settings.png");
+  await evaluate(`
+    (() => {
+      const form = document.querySelector("#export-form");
+      form.elements.folder.value = "浏览器测试/日报";
+      form.elements.fileName.value = "自定义治理日报.csv";
+      form.requestSubmit();
+    })()
+  `);
+  await sleep(650);
   const exportReportToast = await evaluate(
     `[...document.querySelectorAll(".toast")].map((item) => item.textContent).join(" ")`,
   );
-  if (!exportReportToast.includes("治理日报 CSV")) {
+  if (!exportReportToast.includes("自定义治理日报.csv")) {
     throw new Error("Leader report export did not complete.");
   }
 
@@ -753,6 +787,44 @@ try {
         }
         await screenshot("10-task-detail.png");
         await evaluate(`document.querySelector("#modal-root [data-modal-close]").click()`);
+
+        await evaluate(`document.querySelector('[data-action="create-task"]').click()`);
+        await sleep(250);
+        await evaluate(`
+          (() => {
+            const form = document.querySelector("#task-form");
+            form.elements.title.value = "浏览器接单测试任务";
+            form.elements.priority.value = "S2";
+            form.elements.type.value = "人工补录";
+            form.elements.region.value = "接单测试片区";
+            form.elements.rois.value = "1";
+            form.elements.deadline.value = "明日 12:00 前";
+            form.elements.requirement.value = "验证运营统一下发与飞手接单流程";
+            form.requestSubmit();
+          })()
+        `);
+        await sleep(900);
+        const dispatchButtonReady = await evaluate(`
+          (() => {
+            const row = [...document.querySelectorAll("#app tr")]
+              .find((item) => item.innerText.includes("浏览器接单测试任务"));
+            const button = row?.querySelector('[data-action="send-task"]');
+            if (!button || button.disabled) return false;
+            button.click();
+            return true;
+          })()
+        `);
+        if (!dispatchButtonReady) {
+          throw new Error("Created inspection task could not be dispatched.");
+        }
+        await sleep(700);
+        const dispatchedState = await evaluate(`
+          [...document.querySelectorAll("#app tr")]
+            .find((item) => item.innerText.includes("浏览器接单测试任务"))?.innerText || ""
+        `);
+        if (!dispatchedState.includes("待接单")) {
+          throw new Error("Dispatched task did not enter the field task pool.");
+        }
       }
       if (page === "ops-workorders") {
         await evaluate(`document.querySelector('[data-action="dispatch-workorder"]').click()`);
@@ -783,12 +855,19 @@ try {
         }
         await evaluate(`
           (async () => {
-            const bytes = Uint8Array.from(
-              atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2n9sAAAAASUVORK5CYII="),
-              (character) => character.charCodeAt(0),
-            );
+            const svg = [
+              '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360">',
+              '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">',
+              '<stop stop-color="#b8d8e6"/><stop offset="1" stop-color="#d9eadf"/>',
+              '</linearGradient></defs>',
+              '<rect width="640" height="360" fill="url(#g)"/>',
+              '<rect x="170" y="220" width="300" height="48" rx="8" fill="#627681"/>',
+              '<text x="320" y="150" text-anchor="middle" font-size="28" fill="#0b4f86">整改后现场证据</text>',
+              '<text x="320" y="190" text-anchor="middle" font-size="18" fill="#45657c">测试图片 · APP_CAMERA</text>',
+              '</svg>',
+            ].join("");
             const form = new FormData();
-            form.append("file", new Blob([bytes], { type: "image/png" }), "browser-evidence.png");
+            form.append("file", new Blob([svg], { type: "image/svg+xml" }), "browser-evidence.svg");
             form.append("workOrderId", "WO-1207-004");
             form.append("capturedAt", new Date().toISOString());
             form.append("captureSource", "APP_CAMERA");
@@ -816,9 +895,33 @@ try {
         ) {
           throw new Error(`Work order detail window is incomplete: ${JSON.stringify(workOrderWindow)}`);
         }
+        await screenshot("11b-workorder-evidence.png");
         await evaluate(`document.querySelector("#modal-root [data-modal-close]").click()`);
       }
       if (page === "field-tasks") {
+        const claimableButtonExists = await evaluate(`
+          (() => {
+            const card = [...document.querySelectorAll(".task-card")]
+              .find((item) => item.innerText.includes("浏览器接单测试任务"));
+            return Boolean(card?.querySelector('[data-action="claim-task"]'));
+          })()
+        `);
+        if (!claimableButtonExists) {
+          throw new Error("Field user did not see the claim action for the task pool.");
+        }
+        await evaluate(`
+          [...document.querySelectorAll(".task-card")]
+            .find((item) => item.innerText.includes("浏览器接单测试任务"))
+            ?.querySelector('[data-action="claim-task"]')
+            ?.click()
+        `);
+        await sleep(700);
+        const claimToast = await evaluate(
+          `[...document.querySelectorAll(".toast")].map((item) => item.textContent).join(" ")`,
+        );
+        if (!claimToast.includes("任务已接单")) {
+          throw new Error("Field task claim did not complete.");
+        }
         await evaluate(`document.querySelector('[data-action="open-notifications"]').click()`);
         await sleep(350);
         const unreadBefore = await evaluate(
@@ -840,11 +943,34 @@ try {
       }
       if (page === "field-records") {
         await evaluate(`document.querySelector('[data-action="export-flight-record"]').click()`);
-        await sleep(450);
+        await sleep(250);
+        const recordExportWindow = await evaluate(`({
+          title: document.querySelector("#modal-root .modal-head h3")?.textContent || "",
+          hasFolder: Boolean(document.querySelector('#export-form input[name="folder"]')),
+          hasFileName: Boolean(document.querySelector('#export-form input[name="fileName"]'))
+        })`);
+        if (
+          !recordExportWindow.title.includes("导出执行记录") ||
+          !recordExportWindow.hasFolder ||
+          !recordExportWindow.hasFileName
+        ) {
+          throw new Error(
+            `Record export window is incomplete: ${JSON.stringify(recordExportWindow)}`,
+          );
+        }
+        await evaluate(`
+          (() => {
+            const form = document.querySelector("#export-form");
+            form.elements.folder.value = "浏览器测试/记录";
+            form.elements.fileName.value = "自定义执行记录.csv";
+            form.requestSubmit();
+          })()
+        `);
+        await sleep(650);
         const exportRecordToast = await evaluate(
           `[...document.querySelectorAll(".toast")].map((item) => item.textContent).join(" ")`,
         );
-        if (!exportRecordToast.includes("执行记录 CSV")) {
+        if (!exportRecordToast.includes("自定义执行记录.csv")) {
           throw new Error("Flight record export did not complete.");
         }
       }
@@ -901,9 +1027,11 @@ try {
     );
   }
   await screenshot("13-approval-evidence.png");
-  const generatedExports = (await readdir(join(testDataDir, "exports"))).filter((name) =>
-    name.toLowerCase().endsWith(".csv"),
-  );
+  const expectedExports = [
+    join(testDataDir, "exports", "浏览器测试", "日报", "自定义治理日报.csv"),
+    join(testDataDir, "exports", "浏览器测试", "记录", "自定义执行记录.csv"),
+  ];
+  const generatedExports = expectedExports.filter((path) => existsSync(path));
   if (generatedExports.length < 2) {
     throw new Error(
       `Expected leader and field CSV exports: ${JSON.stringify(generatedExports)}`,

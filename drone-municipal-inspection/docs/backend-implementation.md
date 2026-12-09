@@ -80,6 +80,7 @@ GET    /api/tasks
 POST   /api/tasks
 GET    /api/tasks/{taskId}
 POST   /api/tasks/{taskId}/dispatch
+POST   /api/tasks/{taskId}/claim
 PATCH  /api/tasks/{taskId}/status
 GET    /api/operations/dashboard
 ```
@@ -190,6 +191,8 @@ POST /api/system/backup
 - 管理领导审计窗口：搜索审计记录并生成 D 盘数据库备份；
 - 治理日报与执行记录导出：由后端生成 UTF-8 BOM CSV 到 `data/exports/`，页面只提示生成路径；
 - 数据库备份：写入 `data/backups/`，不覆盖原数据库。
+
+导出接口接收 `{ "folder": "自定义子文件夹", "fileName": "自定义文件名.csv" }`。所有子文件夹仍必须位于 `data/exports/` 内，禁止 `..`、盘符和绝对路径。
 
 ## 测试
 

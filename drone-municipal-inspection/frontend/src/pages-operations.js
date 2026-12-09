@@ -202,9 +202,12 @@ function opsTasks() {
   return `
     ${pageHead(
       "巡检任务中心",
-      "将周期、告警、投诉、人工和复检任务打包为 ROI 任务并下发。",
+      "业务运营统一选择 ROI、风险等级和截止时间，下发到现场执行组；飞手在个人任务中选择接单。",
       `<button class="primary-btn" data-action="create-task">创建任务</button>`,
     )}
+    <div class="page-note" style="margin-bottom:14px">
+      <strong>下发规则：</strong>新任务先处于“待下发”且负责人为“待分配”；点击下发后进入现场执行组任务池，飞手接单后进入个人“待飞手规划”。
+    </div>
     <div class="toolbar">
       <div class="toolbar-group">
         <div class="search-box"><span>⌕</span><input aria-label="搜索任务" placeholder="搜索任务编号或名称" /></div>
@@ -413,9 +416,12 @@ function opsWorkorders() {
   return `
     ${pageHead(
       "工单中心",
-      "按部门、区域、类别与时限派发；S0/S1 工单始终显示时限和超期风险。",
+      "事件确认后形成具体问题工单，按责任部门、区域、类别与时限派发；S0/S1 始终显示时限和超期风险。",
       `<button class="primary-btn" data-action="dispatch-workorder">新建派单</button>`,
     )}
+    <div class="page-note" style="margin-bottom:14px">
+      <strong>与巡检任务的区别：</strong>巡检任务解决“去哪里采集证据”；工单解决“已发现问题交给哪个责任部门整改和验收”。
+    </div>
     <div class="toolbar">
       <div class="toolbar-group">
         <select class="filter-select"><option>全部部门</option><option>城管</option><option>市政</option><option>排水</option><option>交通</option></select>

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync, statSync } from "node:fs";
 import { mkdir, open, readFile, unlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import {
@@ -502,7 +502,11 @@ function fieldTaskPayload(user) {
     deadline: row.deadline,
     deadlineTone: row.deadline_tone,
     detail: `${row.region} · ${row.roi_count} 个 ROI · ${row.requirement}`,
-    action: "设计航线",
+    action:
+      row.status === "待接单" &&
+      ["现场执行组", "待分配"].includes(row.owner)
+        ? "接单"
+        : "设计航线",
     page: "field-route",
   }));
   const workOrders = db
@@ -976,8 +980,8 @@ function handleTaskRoutes({ method, url, request, response, success, readJsonBod
         requireText(body.region, "任务区域", { max: 100 }),
         Number(body.rois ?? body.roiIds?.length ?? 0),
         JSON.stringify(Array.isArray(body.roiIds) ? body.roiIds : []),
-        String(body.status || "待飞手规划"),
-        String(body.statusTone || "blue"),
+        String(body.status || "待下发"),
+        String(body.statusTone || "gray"),
         String(body.deadline || "待排期"),
         String(body.deadlineTone || "safe"),
         String(body.requirement || "按业务要求执行"),
@@ -1008,6 +1012,19 @@ function handleTaskRoutes({ method, url, request, response, success, readJsonBod
       requireRoles(currentUser, ["operations"]);
       const owner = requireText(body.owner || "现场执行组", "执行人员", { max: 80 });
       const now = nowIso();
+      const task = db.prepare("SELECT * FROM tasks WHERE id = ?").get(dispatchMatch[1]);
+      if (!task) {
+        throw new BusinessApiError(404, "任务不存在", "TASK_NOT_FOUND");
+      }
+      if (task.owner !== "待分配") {
+        throw new BusinessApiError(
+          409,
+          task.owner === "现场执行组" || task.status === "待接单"
+            ? "任务已下发到现场执行组"
+            : `任务已分配给 ${task.owner}，不能重复下发`,
+          "TASK_ALREADY_DISPATCHED",
+        );
+      }
       const result = db.prepare(`
         UPDATE tasks SET owner = ?, status = '待接单', status_tone = 'gray', updated_at = ?
         WHERE id = ?
@@ -1027,6 +1044,43 @@ function handleTaskRoutes({ method, url, request, response, success, readJsonBod
       success(response, mapTask(db.prepare("SELECT * FROM tasks WHERE id = ?").get(dispatchMatch[1])));
       return true;
     });
+  }
+
+  const claimMatch = url.pathname.match(/^\/api\/tasks\/([^/]+)\/claim$/);
+  if (claimMatch && method === "POST") {
+    const user = requireRoles(currentUser, ["field"]);
+    const task = db.prepare("SELECT * FROM tasks WHERE id = ?").get(claimMatch[1]);
+    if (!task) {
+      throw new BusinessApiError(404, "任务不存在", "TASK_NOT_FOUND");
+    }
+    if (
+      task.status !== "待接单" ||
+      !["现场执行组", "待分配"].includes(task.owner)
+    ) {
+      throw new BusinessApiError(
+        409,
+        task.owner === user.name ? "该任务已由你接单" : "该任务已被其他飞手接单或不可接单",
+        "TASK_NOT_CLAIMABLE",
+      );
+    }
+    const now = nowIso();
+    db.prepare(`
+      UPDATE tasks SET owner = ?, status = '待飞手规划', status_tone = 'blue',
+        updated_at = ? WHERE id = ?
+    `).run(user.name, now, claimMatch[1]);
+    writeAudit(request, currentUser, "task.claim", "task", claimMatch[1], {
+      previousOwner: task.owner,
+    });
+    createNotification({
+      audienceRole: "operations",
+      type: "task_claimed",
+      title: "巡检任务已被接单",
+      message: `${claimMatch[1]} 已由 ${user.name} 接单。`,
+      resourceType: "task",
+      resourceId: claimMatch[1],
+    });
+    success(response, mapTask(db.prepare("SELECT * FROM tasks WHERE id = ?").get(claimMatch[1])));
+    return true;
   }
 
   const statusMatch = url.pathname.match(/^\/api\/tasks\/([^/]+)\/status$/);
@@ -1617,10 +1671,12 @@ function handleOperationsRoutes({
       {
         label: "待规划任务",
         value: String(
-          tasks.filter((item) => ["待飞手规划", "待接单"].includes(item.status)).length,
+          tasks.filter((item) =>
+            ["待下发", "待飞手规划", "待接单"].includes(item.status),
+          ).length,
         ),
         unit: "项",
-        note: `含 <b>${tasks.filter((item) => item.priority === "S0" && ["待飞手规划", "待接单"].includes(item.status)).length} 项 S0</b>`,
+        note: `含 <b>${tasks.filter((item) => item.priority === "S0" && ["待下发", "待飞手规划", "待接单"].includes(item.status)).length} 项 S0</b>`,
         tone: "blue",
         icon: "规",
       },
@@ -2372,16 +2428,59 @@ function sortieExportRows() {
   ];
 }
 
-async function writeCsvExport(filePrefix, rows) {
-  await mkdir(EXPORT_DIRECTORY, { recursive: true });
-  const timestamp = new Date().toISOString().replaceAll(":", "-").replace(/\.\d{3}Z$/, "Z");
-  const fileName = `${filePrefix}_${timestamp}.csv`;
-  const targetPath = join(EXPORT_DIRECTORY, fileName);
+function normalizeExportFolder(value) {
+  const raw = String(value || "").trim().replaceAll("\\", "/");
+  if (!raw) return "";
+  if (raw.startsWith("/") || /^[A-Za-z]:/.test(raw)) {
+    throw new BusinessApiError(
+      400,
+      "保存位置必须填写相对于 data/exports 的子文件夹",
+      "INVALID_EXPORT_FOLDER",
+    );
+  }
+  const segments = raw.split("/").filter(Boolean);
+  if (segments.some((segment) => segment === ".." || segment === ".")) {
+    throw new BusinessApiError(400, "保存位置不能包含路径回退", "INVALID_EXPORT_FOLDER");
+  }
+  return segments.map((segment) => {
+    const safe = segment.replace(/[<>:"|?*\u0000-\u001f]/g, "").trim();
+    if (!safe) {
+      throw new BusinessApiError(400, "保存文件夹名称无效", "INVALID_EXPORT_FOLDER");
+    }
+    return safe;
+  });
+}
+
+function normalizeExportFileName(value, fallbackPrefix) {
+  const requested = String(value || "")
+    .trim()
+    .replace(/[\\/]/g, "")
+    .replace(/[<>:"|?*\u0000-\u001f]/g, "")
+    .slice(0, 120);
+  const datedFallback = `${fallbackPrefix}_${new Date().toISOString().slice(0, 10)}.csv`;
+  if (!requested) return datedFallback;
+  return requested.toLowerCase().endsWith(".csv") ? requested : `${requested}.csv`;
+}
+
+async function writeCsvExport(filePrefix, rows, options = {}) {
+  const folderSegments = normalizeExportFolder(options.folder);
+  const targetDirectory = resolve(EXPORT_DIRECTORY, ...folderSegments);
+  const normalizedExportRoot = resolve(EXPORT_DIRECTORY);
+  if (
+    targetDirectory !== normalizedExportRoot &&
+    !targetDirectory.startsWith(`${normalizedExportRoot}${sep}`)
+  ) {
+    throw new BusinessApiError(400, "导出路径超出允许目录", "INVALID_EXPORT_FOLDER");
+  }
+  await mkdir(targetDirectory, { recursive: true });
+  const fileName = normalizeExportFileName(options.fileName, filePrefix);
+  const targetPath = join(targetDirectory, fileName);
   const csv = `\uFEFF${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}\r\n`;
   await writeFile(targetPath, csv, "utf8");
   return {
     fileName,
     path: targetPath,
+    folder: targetDirectory,
     size: Buffer.byteLength(csv),
     createdAt: nowIso(),
   };
@@ -2393,13 +2492,16 @@ async function handleExportRoutes({
   request,
   response,
   success,
+  readJsonBody,
   currentUser,
 }) {
   if (method === "POST" && url.pathname === "/api/exports/leader-daily") {
     requireRoles(currentUser, ["leader"]);
+    const body = await readJsonBody(request);
     const exportFile = await writeCsvExport(
       "空巡城安_治理日报",
       leaderDailyExportRows(),
+      body,
     );
     writeAudit(request, currentUser, "export.leader_daily", "report", exportFile.fileName, {
       path: exportFile.path,
@@ -2410,7 +2512,12 @@ async function handleExportRoutes({
 
   if (method === "POST" && url.pathname === "/api/exports/sorties") {
     requireRoles(currentUser, ["leader", "operations", "field"]);
-    const exportFile = await writeCsvExport("空巡城安_执行记录", sortieExportRows());
+    const body = await readJsonBody(request);
+    const exportFile = await writeCsvExport(
+      "空巡城安_执行记录",
+      sortieExportRows(),
+      body,
+    );
     writeAudit(request, currentUser, "export.sorties", "report", exportFile.fileName, {
       path: exportFile.path,
     });
@@ -2538,6 +2645,7 @@ export async function handleBusinessApi({
       request,
       response,
       success,
+      readJsonBody,
       currentUser,
     })
   ) {

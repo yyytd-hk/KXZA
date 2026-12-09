@@ -48,6 +48,8 @@ let pendingMapFile = null;
 let pendingMapPreview = null;
 let activeRoutePlanId = null;
 let unreadNotifications = 0;
+let backendHealth = null;
+let activeRectificationWorkOrderId = "WO-1207-001";
 
 function loadSession() {
   try {
@@ -501,7 +503,9 @@ function renderAppShell(pageId) {
 function renderPage(role, pageId) {
   if (role === "leader") return renderLeaderPage(pageId);
   if (role === "operations") return renderOperationsPage(pageId);
-  return renderFieldPage(pageId);
+  return renderFieldPage(pageId, {
+    rectificationWorkOrderId: activeRectificationWorkOrderId,
+  });
 }
 
 function replaceArray(target, nextItems) {
@@ -847,8 +851,11 @@ function openWorkOrderCreateModal() {
 }
 
 async function openWorkOrderDetailModal(workOrderId) {
-  const [workOrder, evidence] = await Promise.all([
-    api.getWorkOrder(workOrderId),
+  const workOrder = await api.getWorkOrder(workOrderId);
+  const [originalEvidence, rectificationEvidence] = await Promise.all([
+    workOrder.eventId
+      ? api.getEvidence({ eventId: workOrder.eventId })
+      : Promise.resolve([]),
     api.getEvidence({ workOrderId }),
   ]);
   openModal(
@@ -873,8 +880,12 @@ async function openWorkOrderDetailModal(workOrderId) {
           <div class="detail-row"><span>验收意见</span><b>${escapeHtml(workOrder.reviewComment || "—")}</b></div>
           <div class="detail-row"><span>提交时间</span><b>${escapeHtml(formatDateTime(workOrder.submittedAt))}</b></div>
         </div>
-        <div class="modal-subhead">整改现场证据</div>
-        ${evidenceCollectionMarkup(evidence, "该工单尚无已上传的整改照片或视频")}
+        <div class="modal-subhead">原始问题证据</div>
+        <div class="evidence-owner-note">由现场执行或无人机事件证据链接入；业务运营只核验，不替代现场取证。</div>
+        ${evidenceCollectionMarkup(originalEvidence, "原始航拍/事件图片尚未关联到该工单")}
+        <div class="modal-subhead">部门整改证据</div>
+        <div class="evidence-owner-note">由责任部门在整改完成后使用 App 现场相机上传。</div>
+        ${evidenceCollectionMarkup(rectificationEvidence, "责任部门尚未提交整改照片或视频")}
       </div>
       <div class="modal-foot">
         <button class="ghost-btn" type="button" data-modal-close>关闭</button>
@@ -972,6 +983,74 @@ async function openAuditLogsModal() {
               keyword && !item.dataset.auditSearch.toLowerCase().includes(keyword),
             );
           });
+        });
+      },
+    },
+  );
+}
+
+function exportDateLabel() {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function openExportModal(kind) {
+  const isLeaderReport = kind === "leader-daily";
+  const title = isLeaderReport ? "导出治理日报" : "导出执行记录";
+  const defaultFolder = isLeaderReport ? "治理日报" : "执行记录";
+  const defaultFileName = `${
+    isLeaderReport ? "空巡城安_治理日报" : "空巡城安_执行记录"
+  }_${exportDateLabel()}.csv`;
+  const exportRoot =
+    backendHealth?.exportDirectory ||
+    "D:\\Users\\yyytd\\Desktop\\自己的文件\\27比赛\\源码\\drone-municipal-inspection\\data\\exports";
+
+  openModal(
+    `
+      <div class="modal-head">
+        <h3>${title}</h3>
+        <button class="icon-btn" type="button" data-modal-close>×</button>
+      </div>
+      <form id="export-form">
+        <div class="modal-body">
+          <div class="form-grid">
+            <div class="page-note">
+              固定保存根目录：<strong>${escapeHtml(exportRoot)}</strong><br />
+              如需其他位置，可在固定根目录下填写多级子文件夹，不能跳出源码目录。
+            </div>
+            <label>保存子文件夹
+              <input name="folder" value="${escapeHtml(defaultFolder)}" placeholder="例如：治理日报 / 2026-12" required />
+            </label>
+            <label>文件名
+              <input name="fileName" value="${escapeHtml(defaultFileName)}" placeholder="自定义文件名.csv" required />
+            </label>
+            <div class="form-help">系统会自动补充 <code>.csv</code> 后缀；文件名不能包含路径分隔符。</div>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button class="ghost-btn" type="button" data-modal-close>取消</button>
+          <button class="primary-btn" type="submit">保存到此位置</button>
+        </div>
+      </form>
+    `,
+    {
+      width: "680px",
+      onMount(root, close) {
+        root.querySelector("#export-form").addEventListener("submit", async (event) => {
+          event.preventDefault();
+          const form = event.currentTarget;
+          const options = {
+            folder: form.elements.folder.value.trim(),
+            fileName: form.elements.fileName.value.trim(),
+          };
+          const exportFile = isLeaderReport
+            ? await api.exportLeaderDaily(options)
+            : await api.exportSorties(options);
+          close();
+          toast(`CSV 已保存：${exportFile.path}`, "success");
         });
       },
     },
@@ -1148,12 +1227,12 @@ function openTaskModal() {
             </div>
             <label>截止时间<input name="deadline" placeholder="例如：今日 16:00 前" required /></label>
             <label>拍摄要求<textarea name="requirement" placeholder="只描述业务目标和证据要求，不填写航点"></textarea></label>
-            <div class="page-note">任务下发后进入“待飞手规划”，航线由现场执行人员独立设计。</div>
+            <div class="page-note">任务创建后先进入“待下发”；在任务列表中下发到现场执行组后，由飞手接单并独立设计航线。</div>
           </div>
         </div>
         <div class="modal-foot">
           <button class="ghost-btn" type="button" data-modal-close>取消</button>
-          <button class="primary-btn" type="submit">创建并下发</button>
+          <button class="primary-btn" type="submit">创建待下发任务</button>
         </div>
       </form>
     `,
@@ -1170,15 +1249,15 @@ function openTaskModal() {
             source: `${form.elements.type.value} · 业务运营创建`,
             region: form.elements.region.value.trim(),
             rois: Number(form.elements.rois.value),
-            status: "待飞手规划",
-            statusTone: "blue",
+            status: "待下发",
+            statusTone: "gray",
             deadline: form.elements.deadline.value.trim(),
             deadlineTone: form.elements.priority.value === "S0" ? "danger" : "warning",
             requirement: form.elements.requirement.value.trim() || "按 ROI 业务要求完成证据采集",
             owner: "待分配",
           });
           close();
-          toast("任务已创建，等待飞手设计航线", "success");
+          toast("任务已创建，等待下发到现场执行组", "success");
           render();
         });
       },
@@ -1224,6 +1303,10 @@ async function openEventModal(eventId) {
 }
 
 function openRectificationModal() {
+  const workOrder =
+    WORK_ORDERS.find((item) => item.id === activeRectificationWorkOrderId) ||
+    WORK_ORDERS[0];
+  const workOrderId = workOrder?.id || activeRectificationWorkOrderId;
   openModal(
     `
       <div class="modal-head">
@@ -1233,7 +1316,7 @@ function openRectificationModal() {
       <form id="rectification-form">
         <div class="modal-body">
           <div class="form-grid">
-            <div class="event-side-top">${priorityBadge("S0")}<span class="sla sla-danger">剩 42 分钟</span></div>
+            <div class="event-side-top">${priorityBadge(workOrder?.priority || "S0")}<span class="sla sla-danger">${escapeHtml(workOrder?.deadline || "待处理")}</span></div>
             <label>整改说明<textarea name="note" required placeholder="说明已清理的车辆、杂物或临时设施，以及现场恢复情况"></textarea></label>
             <label>现场整改证据
               <input name="photos" type="file" accept="image/*,video/*" capture="environment" multiple required />
@@ -1259,7 +1342,7 @@ function openRectificationModal() {
           const form = event.currentTarget;
           const capturedLocation = await readCurrentLocation();
           await api.submitRectification({
-            workOrderId: "WO-1207-001",
+            workOrderId,
             note: form.elements.note.value.trim(),
             files: [...form.elements.photos.files],
             capturedLocation,
@@ -1555,6 +1638,12 @@ function bindGlobalActions() {
     try {
     const routeButton = event.target.closest("[data-route]");
     if (routeButton) {
+      if (routeButton.dataset.route === "field-rectify") {
+        const taskCard = routeButton.closest("[data-task-id]");
+        if (taskCard?.dataset.taskId) {
+          activeRectificationWorkOrderId = taskCard.dataset.taskId;
+        }
+      }
       navigate(routeButton.dataset.route);
       return;
     }
@@ -1638,14 +1727,12 @@ function bindGlobalActions() {
     }
 
     if (action === "export-report") {
-      const exportFile = await api.exportLeaderDaily();
-      toast(`治理日报 CSV 已生成：${exportFile.path}`, "success");
+      openExportModal("leader-daily");
       return;
     }
 
     if (action === "export-flight-record") {
-      const exportFile = await api.exportSorties();
-      toast(`执行记录 CSV 已生成：${exportFile.path}`, "success");
+      openExportModal("sortie-records");
       return;
     }
 
@@ -1708,6 +1795,13 @@ function bindGlobalActions() {
     if (action === "send-task") {
       await api.dispatchTask(actionButton.dataset.id, "现场执行组");
       toast("ROI 任务已下发至现场执行人员", "success");
+      await render();
+      return;
+    }
+
+    if (action === "claim-task") {
+      await api.claimTask(actionButton.dataset.id);
+      toast("任务已接单并归入你的个人任务", "success");
       await render();
       return;
     }
@@ -1912,10 +2006,11 @@ async function bootstrap() {
   renderStartupLoading();
 
   try {
-    await Promise.all([
+    const [health] = await Promise.all([
       api.health(),
       new Promise((resolve) => window.setTimeout(resolve, 450)),
     ]);
+    backendHealth = health;
   } catch (error) {
     renderBackendFailure(error.message);
     return;

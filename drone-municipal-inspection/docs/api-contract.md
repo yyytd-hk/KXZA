@@ -337,6 +337,10 @@ priority, status, source, region, ownerId, keyword, page, pageSize
 
 将 ROI 任务下发给现场执行人员。航线不在该接口中提交。
 
+### `POST /api/tasks/{taskId}/claim`
+
+飞手接取已下发到“现场执行组”的任务；接单后负责人变更为当前飞手，任务进入个人待规划状态。
+
 ### `GET /api/tasks/{taskId}`
 
 返回任务、ROI、规则、时限、附件和状态时间线。
@@ -673,6 +677,17 @@ POST /api/exports/leader-daily
 POST /api/exports/sorties
 POST /api/system/backup
 ```
+
+导出生成本地文件时提交：
+
+```json
+{
+  "folder": "治理日报/2026-12",
+  "fileName": "本月治理日报.csv"
+}
+```
+
+`folder` 只能填写 `data/exports` 下的相对子目录；后端拒绝绝对路径、盘符和 `..`。
 
 ---
 

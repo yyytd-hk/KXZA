@@ -182,6 +182,13 @@ export const api = {
     });
   },
 
+  async claimTask(taskId) {
+    return request(`${API_ENDPOINTS.tasks}/${encodeURIComponent(taskId)}/claim`, {
+      method: "POST",
+      body: "{}",
+    });
+  },
+
   async getEvents() {
     return request(API_ENDPOINTS.events);
   },
@@ -369,17 +376,17 @@ export const api = {
     });
   },
 
-  async exportLeaderDaily() {
+  async exportLeaderDaily(options = {}) {
     return request(API_ENDPOINTS.exportLeaderDaily, {
       method: "POST",
-      body: "{}",
+      body: JSON.stringify(options),
     });
   },
 
-  async exportSorties() {
+  async exportSorties(options = {}) {
     return request(API_ENDPOINTS.exportSorties, {
       method: "POST",
-      body: "{}",
+      body: JSON.stringify(options),
     });
   },
 

@@ -100,8 +100,17 @@ export function riskRows(risks) {
 
 export function taskRows(tasks) {
   return tasks
-    .map(
-      (task) => `
+    .map((task) => {
+      const canDispatch =
+        task.owner === "待分配" && ["待下发", "待飞手规划"].includes(task.status);
+      const dispatchLabel = canDispatch
+        ? "下发"
+        : task.status === "待接单"
+          ? "待接单"
+          : task.owner === "现场执行组"
+            ? "已下发"
+            : "已分配";
+      return `
         <tr>
           <td>${priorityBadge(task.priority)}</td>
           <td>
@@ -116,16 +125,20 @@ export function taskRows(tasks) {
           <td>
             <div class="table-actions">
               <button class="link-btn" data-action="view-task" data-id="${escapeHtml(task.id)}">详情</button>
-              <button class="link-btn" data-action="send-task" data-id="${escapeHtml(task.id)}">下发</button>
+              <button class="link-btn" data-action="send-task" data-id="${escapeHtml(task.id)}" ${canDispatch ? "" : "disabled"}>${dispatchLabel}</button>
             </div>
           </td>
         </tr>
-      `,
-    )
+      `;
+    })
     .join("");
 }
 
 export function taskCard(task, index = 0) {
+  const actionAttributes =
+    task.action === "接单"
+      ? `data-action="claim-task" data-id="${escapeHtml(task.id)}"`
+      : `data-route="${escapeHtml(task.page)}"`;
   return `
     <article class="task-card ${task.priority.toLowerCase()}" data-task-id="${escapeHtml(task.id)}">
       <div class="task-card-top">
@@ -140,7 +153,7 @@ export function taskCard(task, index = 0) {
       </div>
       <div class="task-card-foot">
         ${slaText(task.deadline, task.deadlineTone)}
-        <button class="primary-btn" data-route="${escapeHtml(task.page)}">${escapeHtml(task.action)}</button>
+        <button class="primary-btn" ${actionAttributes}>${escapeHtml(task.action)}</button>
       </div>
     </article>
   `;
