@@ -4,7 +4,7 @@
 
 ```powershell
 cd "D:\Users\yyytd\Desktop\自己的文件\27比赛\源码\drone-municipal-inspection"
-D:\node\node.exe .\server.mjs
+.\runtime\node.exe .\server.mjs
 ```
 
 默认监听 `127.0.0.1:4173`。数据库、上传文件和会话全部保存在 D 盘项目目录内。
@@ -14,6 +14,8 @@ D:\node\node.exe .\server.mjs
 - `data/kxza.db`：SQLite 正式数据库；
 - `data/uploads/evidence/`：整改和事件证据文件；
 - `data/uploads/map-layers/`：用户上传的地图图层文件；
+- `data/backups/`：手动 SQLite 备份；
+- `data/exports/`：治理日报和执行记录 CSV；
 - `data/users.json`：旧版演示账户文件，仅在数据库用户表为空时执行一次性迁移。
 
 可通过环境变量修改位置：
@@ -167,6 +169,8 @@ POST /api/recognition-jobs
 POST /api/recognition-jobs/{jobId}/result
 GET  /api/exports/leader-daily.csv
 GET  /api/exports/sorties.csv
+POST /api/exports/leader-daily
+POST /api/exports/sorties
 POST /api/system/backup
 ```
 
@@ -184,14 +188,14 @@ POST /api/system/backup
 - 事件、风险和审批窗口：有真实文件时展示影像，没有文件时显示明确空状态；
 - 通知中心：按当前身份显示未读通知并支持标记已读；
 - 管理领导审计窗口：搜索审计记录并生成 D 盘数据库备份；
-- 治理日报与执行记录导出：下载 UTF-8 BOM CSV；
+- 治理日报与执行记录导出：由后端生成 UTF-8 BOM CSV 到 `data/exports/`，页面只提示生成路径；
 - 数据库备份：写入 `data/backups/`，不覆盖原数据库。
 
 ## 测试
 
 ```powershell
-D:\node\node.exe .\scripts\backend-smoke-check.mjs
-D:\node\node.exe .\scripts\smoke-check.mjs
+.\runtime\node.exe .\scripts\backend-smoke-check.mjs
+.\runtime\node.exe .\scripts\smoke-check.mjs
 ```
 
 后端测试覆盖三层登录、会话持久化、权限、任务、地图文件上传、航线草稿、证据上传、S0 审批关闭和审计。

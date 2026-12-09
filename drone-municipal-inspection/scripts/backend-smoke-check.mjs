@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -126,12 +127,13 @@ try {
   const leaderDashboard = await request("/api/leader/dashboard");
   assert.ok(leaderDashboard.stats.length === 4);
   assert.ok(leaderDashboard.risks.length >= 5);
-  const leaderExport = await fetch(`${baseUrl}/api/exports/leader-daily.csv`, {
-    headers: { Cookie: cookie },
+  const leaderExport = await request("/api/exports/leader-daily", {
+    method: "POST",
+    body: "{}",
   });
-  assert.equal(leaderExport.status, 200);
-  assert.match(leaderExport.headers.get("content-type") || "", /text\/csv/);
-  assert.match(await leaderExport.text(), /治理|巡检任务|处置工单/);
+  assert.match(leaderExport.fileName, /治理日报.*\.csv$/);
+  assert.ok(leaderExport.path.startsWith(dataDirectory));
+  assert.equal(existsSync(leaderExport.path), true);
   const auditLogs = await request("/api/audit-logs?limit=20");
   assert.ok(Array.isArray(auditLogs));
 
@@ -261,11 +263,13 @@ try {
     fieldNotifications.some((item) => item.type === "work_order_created"),
     "New work order should notify field execution.",
   );
-  const sortieExport = await fetch(`${baseUrl}/api/exports/sorties.csv`, {
-    headers: { Cookie: cookie },
+  const sortieExport = await request("/api/exports/sorties", {
+    method: "POST",
+    body: "{}",
   });
-  assert.equal(sortieExport.status, 200);
-  assert.match(await sortieExport.text(), /架次编号|执行时间/);
+  assert.match(sortieExport.fileName, /执行记录.*\.csv$/);
+  assert.ok(sortieExport.path.startsWith(dataDirectory));
+  assert.equal(existsSync(sortieExport.path), true);
 
   const route = await request("/api/route-plans", {
     method: "POST",

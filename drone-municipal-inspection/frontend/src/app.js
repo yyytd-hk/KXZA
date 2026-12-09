@@ -364,6 +364,49 @@ function bindLoginEvents() {
   });
 }
 
+function renderStartupLoading() {
+  document.title = "正在同步启动｜空巡城安";
+  app.innerHTML = `
+    <main class="startup-page">
+      <section class="startup-card">
+        <div class="brand-lockup startup-brand">
+          <div class="brand-symbol" aria-hidden="true"></div>
+          <div class="brand-lockup-copy">
+            <strong>空巡城安</strong>
+            <span>无人机市政巡检与闭环处置平台</span>
+          </div>
+        </div>
+        <div class="startup-spinner" aria-hidden="true"></div>
+        <h1>正在同步启动前端与后端</h1>
+        <p>正在检查 SQLite 数据库、登录服务和业务接口，请稍候。</p>
+        <div class="startup-steps">
+          <span>启动本地服务</span>
+          <span>连接 SQLite</span>
+          <span>检查三类身份接口</span>
+        </div>
+      </section>
+    </main>
+  `;
+}
+
+function renderBackendFailure(message) {
+  document.title = "后端连接失败｜空巡城安";
+  app.innerHTML = `
+    <main class="startup-page">
+      <section class="startup-card startup-error-card">
+        <div class="startup-error-mark">!</div>
+        <h1>后端尚未同步就绪</h1>
+        <p>${escapeHtml(message || "无法连接本地后端服务")}</p>
+        <div class="startup-path-note">
+          请关闭旧服务窗口，双击源码目录中的
+          <code>空巡城安_一键启动.lnk</code>
+        </div>
+        <button class="primary-btn" type="button" data-action="retry-backend">重新检查并加载</button>
+      </section>
+    </main>
+  `;
+}
+
 function renderAppShell(pageId) {
   const role = session.user.role;
   const roleMeta = ROLE_META[role];
@@ -518,7 +561,8 @@ async function render() {
   try {
     await hydrateDomainData(session.user.role);
   } catch (error) {
-    toast(`后端数据加载失败，暂时显示缓存数据：${error.message}`, "error");
+    renderBackendFailure(`业务数据加载失败：${error.message}`);
+    return;
   }
   renderAppShell(getCurrentPage() || ROLE_META[session.user.role].home);
 }
@@ -655,17 +699,6 @@ function formatBytes(value) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
-}
-
-function saveDownloadedBlob({ blob, fileName }) {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = fileName;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
 function evidenceCollectionMarkup(items, emptyText = "尚无已上传证据") {
@@ -1535,6 +1568,11 @@ function bindGlobalActions() {
     if (!actionButton) return;
     const action = actionButton.dataset.action;
 
+    if (action === "retry-backend") {
+      window.location.reload();
+      return;
+    }
+
     if (action === "logout") {
       await api.logout().catch(() => {});
       clearSession();
@@ -1600,14 +1638,14 @@ function bindGlobalActions() {
     }
 
     if (action === "export-report") {
-      saveDownloadedBlob(await api.exportLeaderDaily());
-      toast("治理日报 CSV 已生成并开始下载", "success");
+      const exportFile = await api.exportLeaderDaily();
+      toast(`治理日报 CSV 已生成：${exportFile.path}`, "success");
       return;
     }
 
     if (action === "export-flight-record") {
-      saveDownloadedBlob(await api.exportSorties());
-      toast("执行记录 CSV 已生成并开始下载", "success");
+      const exportFile = await api.exportSorties();
+      toast(`执行记录 CSV 已生成：${exportFile.path}`, "success");
       return;
     }
 
@@ -1871,6 +1909,17 @@ window.addEventListener("hashchange", () => void render());
 
 async function bootstrap() {
   bindGlobalActions();
+  renderStartupLoading();
+
+  try {
+    await Promise.all([
+      api.health(),
+      new Promise((resolve) => window.setTimeout(resolve, 450)),
+    ]);
+  } catch (error) {
+    renderBackendFailure(error.message);
+    return;
+  }
 
   if (!session) {
     renderLogin();

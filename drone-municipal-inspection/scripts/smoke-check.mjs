@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,10 +8,21 @@ const projectRoot = fileURLToPath(new URL("..", import.meta.url));
 const artifactDir = join(projectRoot, ".cache", "smoke");
 const profileDir = join(artifactDir, "chrome-profile");
 const testDataDir = join(artifactDir, "test-data");
-const downloadDir = join(artifactDir, "downloads");
-const chromePath =
-  process.env.KXZA_CHROME ||
-  "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
+const chromeCandidates = [
+  process.env.KXZA_CHROME,
+  process.env.ProgramFiles &&
+    join(process.env.ProgramFiles, "Google", "Chrome", "Application", "chrome.exe"),
+  process.env["ProgramFiles(x86)"] &&
+    join(process.env["ProgramFiles(x86)"], "Google", "Chrome", "Application", "chrome.exe"),
+  process.env.LOCALAPPDATA &&
+    join(process.env.LOCALAPPDATA, "Google", "Chrome", "Application", "chrome.exe"),
+].filter(Boolean);
+const chromePath = chromeCandidates.find((candidate) => existsSync(candidate));
+if (!chromePath) {
+  throw new Error(
+    "Chrome executable was not found. Set KXZA_CHROME to a local Chrome path.",
+  );
+}
 const appPort = 4174;
 const debugPort = 9333;
 const baseUrl = `http://127.0.0.1:${appPort}`;
@@ -18,8 +30,6 @@ const baseUrl = `http://127.0.0.1:${appPort}`;
 await mkdir(artifactDir, { recursive: true });
 await rm(profileDir, { recursive: true, force: true });
 await rm(testDataDir, { recursive: true, force: true });
-await rm(downloadDir, { recursive: true, force: true });
-await mkdir(downloadDir, { recursive: true });
 
 const serverProcess = spawn(process.execPath, [join(projectRoot, "server.mjs")], {
   env: {
@@ -196,6 +206,18 @@ async function screenshot(name) {
   await writeFile(join(artifactDir, name), Buffer.from(result.data, "base64"));
 }
 
+async function waitForExpression(expression, attempts = 60) {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      if (await evaluate(expression)) return;
+    } catch {
+      // The page may still be navigating.
+    }
+    await sleep(100);
+  }
+  throw new Error(`Browser condition did not become ready: ${expression}`);
+}
+
 async function browserLogin(role, username, password, page) {
   const result = await evaluate(`
     (async () => {
@@ -256,18 +278,21 @@ try {
 
   await command("Page.enable");
   await command("Runtime.enable");
-  await command("Browser.setDownloadBehavior", {
-    behavior: "allow",
-    downloadPath: downloadDir,
-    eventsEnabled: true,
-  });
   await command("Emulation.setDeviceMetricsOverride", {
     width: 1440,
     height: 1000,
     deviceScaleFactor: 1,
     mobile: false,
   });
-  await sleep(900);
+  await waitForExpression(
+    `Boolean(document.querySelector("#auth-form")) || Boolean(document.querySelector(".startup-error-card"))`,
+  );
+  const startupFailure = await evaluate(
+    `document.querySelector(".startup-error-card")?.innerText || ""`,
+  );
+  if (startupFailure) {
+    throw new Error(`Frontend startup failed: ${startupFailure}`);
+  }
 
   const loginChecks = await evaluate(`({
     title: document.title,
@@ -876,12 +901,12 @@ try {
     );
   }
   await screenshot("13-approval-evidence.png");
-  const downloadedFiles = (await readdir(downloadDir)).filter((name) =>
+  const generatedExports = (await readdir(join(testDataDir, "exports"))).filter((name) =>
     name.toLowerCase().endsWith(".csv"),
   );
-  if (downloadedFiles.length < 2) {
+  if (generatedExports.length < 2) {
     throw new Error(
-      `Expected leader and field CSV downloads: ${JSON.stringify(downloadedFiles)}`,
+      `Expected leader and field CSV exports: ${JSON.stringify(generatedExports)}`,
     );
   }
 
@@ -901,7 +926,7 @@ try {
         mapImport: { ...mapImportPreview, imported: mapImported, published: mapPublished },
         verification: verificationUiChecks,
         field: fieldChecks,
-        downloadedFiles,
+        generatedExports,
         allPagesChecked: routeChecks.length,
         screenshots: artifactDir,
       },

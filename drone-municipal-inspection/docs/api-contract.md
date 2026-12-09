@@ -669,6 +669,8 @@ GET  /api/devices
 GET  /api/map-layers
 GET  /api/exports/leader-daily.csv
 GET  /api/exports/sorties.csv
+POST /api/exports/leader-daily
+POST /api/exports/sorties
 POST /api/system/backup
 ```
 

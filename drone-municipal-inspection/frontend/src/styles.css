@@ -4379,3 +4379,119 @@ svg {
   border-color: #b7d9f8;
   box-shadow: var(--shadow-sm);
 }
+
+.startup-page {
+  min-height: 100vh;
+  padding: 32px;
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(circle at 18% 15%, rgba(85, 180, 255, 0.27), transparent 30rem),
+    radial-gradient(circle at 82% 85%, rgba(46, 131, 238, 0.18), transparent 28rem),
+    linear-gradient(145deg, #0a315f, #0b5a9f 58%, #0a76b6);
+}
+
+.startup-card {
+  width: min(720px, 100%);
+  padding: 46px 48px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 24px;
+  color: white;
+  background: rgba(8, 49, 94, 0.76);
+  box-shadow: 0 30px 90px rgba(3, 27, 57, 0.32);
+  backdrop-filter: blur(18px);
+  text-align: center;
+}
+
+.startup-brand {
+  justify-content: center;
+  margin-bottom: 32px;
+}
+
+.startup-brand .brand-lockup-copy strong {
+  font-size: 30px;
+}
+
+.startup-brand .brand-lockup-copy span {
+  color: rgba(226, 244, 255, 0.74);
+  font-size: 13px;
+}
+
+.startup-spinner {
+  width: 58px;
+  height: 58px;
+  margin: 0 auto 22px;
+  border: 5px solid rgba(255, 255, 255, 0.2);
+  border-top-color: #72d5ff;
+  border-radius: 50%;
+  animation: startup-spin 800ms linear infinite;
+}
+
+.startup-card h1 {
+  margin: 0;
+  font-size: 32px;
+}
+
+.startup-card > p {
+  margin: 12px auto 0;
+  max-width: 560px;
+  color: rgba(232, 246, 255, 0.84);
+  font-size: 16px;
+  line-height: 1.7;
+}
+
+.startup-steps {
+  margin-top: 26px;
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.startup-steps span {
+  padding: 8px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+  color: rgba(236, 248, 255, 0.9);
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 12px;
+}
+
+.startup-error-card {
+  background: rgba(7, 40, 77, 0.92);
+}
+
+.startup-error-mark {
+  width: 70px;
+  height: 70px;
+  margin: 0 auto 20px;
+  display: grid;
+  place-items: center;
+  border-radius: 22px;
+  color: white;
+  background: linear-gradient(145deg, #ff7a66, #d9383e);
+  font-size: 38px;
+  font-weight: 800;
+}
+
+.startup-path-note {
+  margin: 24px 0;
+  padding: 14px 16px;
+  border: 1px solid rgba(151, 217, 255, 0.32);
+  border-radius: 12px;
+  color: rgba(234, 248, 255, 0.88);
+  background: rgba(255, 255, 255, 0.07);
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.startup-path-note code {
+  color: #8ee0ff;
+  font-family: Consolas, "Courier New", monospace;
+}
+
+@keyframes startup-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

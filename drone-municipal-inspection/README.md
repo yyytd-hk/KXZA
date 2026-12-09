@@ -24,7 +24,7 @@
 可重复初始化或重置这三组演示账号：
 
 ```powershell
-D:\node\node.exe .\scripts\create-demo-accounts.mjs
+.\runtime\node.exe .\scripts\create-demo-accounts.mjs
 ```
 
 注册时的所属部门为下拉选择，预设类别包括：
@@ -57,13 +57,21 @@ data/kxza.db
 
 ### 方式一：双击快捷方式
 
-双击项目目录中的：
+唯一推荐入口：
 
 ```text
-start-frontend.lnk
+D:\Users\yyytd\Desktop\自己的文件\27比赛\源码\空巡城安_一键启动.lnk
 ```
 
-也可以在比赛文件夹中双击 `空巡城安_前端启动.lnk`。
+项目目录内也提供备用入口：
+
+```text
+D:\Users\yyytd\Desktop\自己的文件\27比赛\源码\drone-municipal-inspection\start-kxza.lnk
+```
+
+一键启动窗口会先检查并结束旧版 `4173` 服务，再启动项目内的
+`runtime\node.exe`，等待 `/api/health` 返回 SQLite 后端后，才用独立浏览器配置打开
+`http://127.0.0.1:4173`。使用期间保持该窗口打开。
 
 如果快捷方式不存在，可在 PowerShell 中运行：
 
@@ -71,7 +79,7 @@ start-frontend.lnk
 powershell -ExecutionPolicy Bypass -File ".\scripts\create-shortcut.ps1"
 ```
 
-脚本默认生成 `start-frontend.lnk`，避免 Windows PowerShell 对中文脚本编码的兼容问题。
+脚本会在项目目录和源码根目录生成一键启动快捷方式。
 
 ### 方式二：双击启动脚本
 
@@ -81,7 +89,7 @@ powershell -ExecutionPolicy Bypass -File ".\scripts\create-shortcut.ps1"
 start.bat
 ```
 
-浏览器会自动打开：
+健康检查通过后浏览器会自动打开：
 
 ```text
 http://127.0.0.1:4173
@@ -91,15 +99,20 @@ http://127.0.0.1:4173
 
 ```powershell
 cd "D:\Users\yyytd\Desktop\自己的文件\27比赛\源码\drone-municipal-inspection"
-D:\node\node.exe .\server.mjs
+.\runtime\node.exe .\server.mjs
 ```
 
-> 所有运行缓存、临时目录和可能产生的 npm 缓存均配置在 D 盘项目目录内，不使用 C 盘部署。
+> 项目源码、Node 运行时、SQLite、上传证据、数据库备份、临时目录、npm 缓存、浏览器测试配置和下载文件统一位于：
+>
+> `D:\Users\yyytd\Desktop\自己的文件\27比赛\源码`
+>
+> 不向其他文件夹写入项目代码或业务数据。
 
 ## 目录结构
 
 ```text
 drone-municipal-inspection/
+├─ runtime/                     # 项目内 Node 运行时（node.exe 不提交 Git）
 ├─ frontend/
 │  ├─ index.html
 │  └─ src/
@@ -119,8 +132,11 @@ drone-municipal-inspection/
 │  └─ design-notes.md
 ├─ data/                        # 运行时自动生成，已加入 .gitignore
 │  ├─ kxza.db                   # SQLite 正式业务数据库
-│  └─ uploads/                  # 证据文件与地图文件
+│  ├─ uploads/                  # 证据文件与地图文件
+│  ├─ backups/                  # 手动数据库备份
+│  └─ exports/                  # 后端生成的 CSV 文件
 ├─ scripts/
+│  ├─ start-kxza.ps1            # 同步启动后端并等待健康检查
 │  ├─ backend-smoke-check.mjs   # 后端接口与持久化冒烟测试
 │  └─ smoke-check.mjs           # 浏览器页面冒烟测试
 ├─ server.mjs
@@ -197,8 +213,8 @@ drone-municipal-inspection/
 后端测试：
 
 ```powershell
-D:\node\node.exe .\scripts\backend-smoke-check.mjs
-D:\node\node.exe .\scripts\smoke-check.mjs
+.\runtime\node.exe .\scripts\backend-smoke-check.mjs
+.\runtime\node.exe .\scripts\smoke-check.mjs
 ```
 
 每次测试使用 `.cache` 下的独立临时数据库，不污染正式 `data/kxza.db`。

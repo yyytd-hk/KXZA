@@ -1,6 +1,7 @@
 import { PRIORITY_META } from "./data.js";
 
 export const API_ENDPOINTS = {
+  health: "/api/health",
   captcha: "/api/auth/captcha",
   login: "/api/auth/login",
   register: "/api/auth/register",
@@ -33,8 +34,8 @@ export const API_ENDPOINTS = {
   evidence: "/api/evidence",
   createWorkOrder: "/api/work-orders",
   systemBackup: "/api/system/backup",
-  exportLeaderDaily: "/api/exports/leader-daily.csv",
-  exportSorties: "/api/exports/sorties.csv",
+  exportLeaderDaily: "/api/exports/leader-daily",
+  exportSorties: "/api/exports/sorties",
 };
 
 const USE_DOMAIN_MOCK = false;
@@ -72,25 +73,16 @@ async function request(path, options = {}) {
   return payload.data ?? null;
 }
 
-async function download(path) {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    credentials: "include",
-    headers: { Accept: "text/csv,application/octet-stream" },
-  });
-  if (!response.ok) {
-    const payload = await response.json().catch(() => ({}));
-    throw new Error(payload.message || `下载失败：${response.status}`);
-  }
-  const disposition = response.headers.get("content-disposition") || "";
-  const encodedName = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];
-  return {
-    blob: await response.blob(),
-    fileName: encodedName ? decodeURIComponent(encodedName) : "空巡城安导出文件",
-  };
-}
-
 export const api = {
   mode: USE_DOMAIN_MOCK ? "auth-http-domain-mock" : "http",
+
+  async health() {
+    const health = await request(API_ENDPOINTS.health, { cache: "no-store" });
+    if (health.mode !== "sqlite-database") {
+      throw new Error("检测到旧版或非 SQLite 后端，请通过一键启动窗口重新启动");
+    }
+    return health;
+  },
 
   async getCaptcha() {
     return request(API_ENDPOINTS.captcha, { cache: "no-store" });
@@ -378,11 +370,17 @@ export const api = {
   },
 
   async exportLeaderDaily() {
-    return download(API_ENDPOINTS.exportLeaderDaily);
+    return request(API_ENDPOINTS.exportLeaderDaily, {
+      method: "POST",
+      body: "{}",
+    });
   },
 
   async exportSorties() {
-    return download(API_ENDPOINTS.exportSorties);
+    return request(API_ENDPOINTS.exportSorties, {
+      method: "POST",
+      body: "{}",
+    });
   },
 
   getPriorityMeta(code) {

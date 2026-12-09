@@ -1,12 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync, statSync } from "node:fs";
-import { mkdir, open, readFile, unlink } from "node:fs/promises";
+import { mkdir, open, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import {
   BACKUP_DIRECTORY,
   EVIDENCE_DIRECTORY,
+  EXPORT_DIRECTORY,
   MAP_LAYER_DIRECTORY,
   db,
 } from "./database.mjs";
@@ -2306,79 +2307,138 @@ function sendCsv(response, fileName, rows) {
   response.end(csv);
 }
 
-function handleExportRoutes({ method, url, request, response, currentUser }) {
+function leaderDailyExportRows() {
+  return [
+    ["记录类型", "编号", "标题", "风险等级", "状态", "责任方", "期限", "时间"],
+    ...db
+      .prepare("SELECT * FROM tasks ORDER BY priority, updated_at DESC")
+      .all()
+      .map((row) => [
+        "巡检任务",
+        row.id,
+        row.title,
+        row.priority,
+        row.status,
+        row.owner,
+        row.deadline,
+        row.updated_at,
+      ]),
+    ...db
+      .prepare("SELECT * FROM work_orders ORDER BY priority, updated_at DESC")
+      .all()
+      .map((row) => [
+        "处置工单",
+        row.id,
+        row.title,
+        row.priority,
+        row.status,
+        row.department,
+        row.deadline,
+        row.updated_at,
+      ]),
+    ...db
+      .prepare("SELECT * FROM risks ORDER BY priority, updated_at DESC")
+      .all()
+      .map((row) => [
+        "风险事项",
+        row.id,
+        row.title,
+        row.priority,
+        row.status,
+        row.department,
+        row.deadline,
+        row.updated_at,
+      ]),
+  ];
+}
+
+function sortieExportRows() {
+  return [
+    ["架次编号", "任务", "执行时间", "航线版本", "飞手", "结果", "完成照片", "计划照片", "时长（秒）"],
+    ...db
+      .prepare("SELECT * FROM sorties ORDER BY flight_date DESC")
+      .all()
+      .map((row) => [
+        row.id,
+        row.task_title,
+        row.flight_date,
+        row.route_version,
+        row.pilot,
+        row.result,
+        row.photos_completed,
+        row.photos_planned,
+        row.duration_seconds,
+      ]),
+  ];
+}
+
+async function writeCsvExport(filePrefix, rows) {
+  await mkdir(EXPORT_DIRECTORY, { recursive: true });
+  const timestamp = new Date().toISOString().replaceAll(":", "-").replace(/\.\d{3}Z$/, "Z");
+  const fileName = `${filePrefix}_${timestamp}.csv`;
+  const targetPath = join(EXPORT_DIRECTORY, fileName);
+  const csv = `\uFEFF${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}\r\n`;
+  await writeFile(targetPath, csv, "utf8");
+  return {
+    fileName,
+    path: targetPath,
+    size: Buffer.byteLength(csv),
+    createdAt: nowIso(),
+  };
+}
+
+async function handleExportRoutes({
+  method,
+  url,
+  request,
+  response,
+  success,
+  currentUser,
+}) {
+  if (method === "POST" && url.pathname === "/api/exports/leader-daily") {
+    requireRoles(currentUser, ["leader"]);
+    const exportFile = await writeCsvExport(
+      "空巡城安_治理日报",
+      leaderDailyExportRows(),
+    );
+    writeAudit(request, currentUser, "export.leader_daily", "report", exportFile.fileName, {
+      path: exportFile.path,
+    });
+    success(response, exportFile, 201);
+    return true;
+  }
+
+  if (method === "POST" && url.pathname === "/api/exports/sorties") {
+    requireRoles(currentUser, ["leader", "operations", "field"]);
+    const exportFile = await writeCsvExport("空巡城安_执行记录", sortieExportRows());
+    writeAudit(request, currentUser, "export.sorties", "report", exportFile.fileName, {
+      path: exportFile.path,
+    });
+    success(response, exportFile, 201);
+    return true;
+  }
+
   if (method !== "GET") return false;
 
   if (url.pathname === "/api/exports/leader-daily.csv") {
     requireRoles(currentUser, ["leader"]);
-    const rows = [
-      ["记录类型", "编号", "标题", "风险等级", "状态", "责任方", "期限", "时间"],
-      ...db
-        .prepare("SELECT * FROM tasks ORDER BY priority, updated_at DESC")
-        .all()
-        .map((row) => [
-          "巡检任务",
-          row.id,
-          row.title,
-          row.priority,
-          row.status,
-          row.owner,
-          row.deadline,
-          row.updated_at,
-        ]),
-      ...db
-        .prepare("SELECT * FROM work_orders ORDER BY priority, updated_at DESC")
-        .all()
-        .map((row) => [
-          "处置工单",
-          row.id,
-          row.title,
-          row.priority,
-          row.status,
-          row.department,
-          row.deadline,
-          row.updated_at,
-        ]),
-      ...db
-        .prepare("SELECT * FROM risks ORDER BY priority, updated_at DESC")
-        .all()
-        .map((row) => [
-          "风险事项",
-          row.id,
-          row.title,
-          row.priority,
-          row.status,
-          row.department,
-          row.deadline,
-          row.updated_at,
-        ]),
-    ];
-    writeAudit(request, currentUser, "export.leader_daily", "report", null);
-    sendCsv(response, `空巡城安_治理日报_${new Date().toISOString().slice(0, 10)}.csv`, rows);
+    writeAudit(request, currentUser, "export.leader_daily_download", "report", null);
+    sendCsv(
+      response,
+      `空巡城安_治理日报_${new Date().toISOString().slice(0, 10)}.csv`,
+      leaderDailyExportRows(),
+    );
     return true;
   }
 
   if (url.pathname === "/api/exports/sorties.csv") {
     requireRoles(currentUser, ["leader", "operations", "field"]);
-    const rows = [
-      ["架次编号", "任务", "执行时间", "航线版本", "飞手", "结果", "完成照片", "计划照片", "时长（秒）"],
-      ...db
-        .prepare("SELECT * FROM sorties ORDER BY flight_date DESC")
-        .all()
-        .map((row) => [
-          row.id,
-          row.task_title,
-          row.flight_date,
-          row.route_version,
-          row.pilot,
-          row.result,
-          row.photos_completed,
-          row.photos_planned,
-          row.duration_seconds,
-        ]),
-    ];
-    writeAudit(request, currentUser, "export.sorties", "report", null);
-    sendCsv(response, `空巡城安_执行记录_${new Date().toISOString().slice(0, 10)}.csv`, rows);
+    writeAudit(request, currentUser, "export.sorties_download", "report", null);
+    sendCsv(
+      response,
+      `空巡城安_执行记录_${new Date().toISOString().slice(0, 10)}.csv`,
+      sortieExportRows(),
+    );
     return true;
   }
   return false;
@@ -2471,7 +2531,16 @@ export async function handleBusinessApi({
   if (await handleEvidenceListRoute({ method, url, response, success, currentUser })) {
     return true;
   }
-  if (await handleExportRoutes({ method, url, request, response, currentUser })) {
+  if (
+    await handleExportRoutes({
+      method,
+      url,
+      request,
+      response,
+      success,
+      currentUser,
+    })
+  ) {
     return true;
   }
   if (

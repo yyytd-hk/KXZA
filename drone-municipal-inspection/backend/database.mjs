@@ -21,6 +21,7 @@ export const UPLOAD_DIRECTORY = join(DATA_DIRECTORY, "uploads");
 export const EVIDENCE_DIRECTORY = join(UPLOAD_DIRECTORY, "evidence");
 export const MAP_LAYER_DIRECTORY = join(UPLOAD_DIRECTORY, "map-layers");
 export const BACKUP_DIRECTORY = join(DATA_DIRECTORY, "backups");
+export const EXPORT_DIRECTORY = join(DATA_DIRECTORY, "exports");
 export const DATABASE_FILE = process.env.KXZA_DATABASE_FILE
   ? resolve(process.env.KXZA_DATABASE_FILE)
   : join(DATA_DIRECTORY, "kxza.db");
@@ -29,6 +30,7 @@ mkdirSync(dirname(DATABASE_FILE), { recursive: true });
 mkdirSync(EVIDENCE_DIRECTORY, { recursive: true });
 mkdirSync(MAP_LAYER_DIRECTORY, { recursive: true });
 mkdirSync(BACKUP_DIRECTORY, { recursive: true });
+mkdirSync(EXPORT_DIRECTORY, { recursive: true });
 
 export const db = new DatabaseSync(DATABASE_FILE);
 
