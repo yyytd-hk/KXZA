@@ -1,11 +1,14 @@
 {
-  "name": "kongxun-chengan-frontend",
+  "name": "kongxun-chengan",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "空巡城安无人机市政巡检与闭环处置平台前端原型",
+  "description": "空巡城安无人机市政巡检与闭环处置平台",
   "scripts": {
     "start": "node server.mjs",
-    "accounts:init": "node scripts/create-demo-accounts.mjs"
+    "accounts:init": "node scripts/create-demo-accounts.mjs",
+    "test:backend": "node scripts/backend-smoke-check.mjs",
+    "test:ui": "node scripts/smoke-check.mjs",
+    "test": "node scripts/backend-smoke-check.mjs && node scripts/smoke-check.mjs"
   }
 }

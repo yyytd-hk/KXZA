@@ -227,7 +227,7 @@ export const RISKS = [
   },
   {
     id: "EVT-1207-008",
-    title: "东南角井盖移位整改复检",
+    title: "东南角井盖移位整改待验收",
     priority: "S0",
     category: "井盖异常",
     region: "东南角",
@@ -289,7 +289,7 @@ export const APPROVALS = [
     id: "APR-20261207-03",
     title: "S0 事件验收关闭确认",
     priority: "S0",
-    desc: "东南角井盖移位已完成复检，申请由管理领导确认关闭。",
+    desc: "东南角井盖移位已提交现场整改证据，申请由管理领导确认关闭。",
     requester: "业务运营 · 周运营",
     time: "09:54 发起",
     type: "高风险关闭",
@@ -413,7 +413,7 @@ export const EVENTS = [
   },
   {
     id: "EVT-1207-008",
-    title: "东南角井盖移位整改复检",
+    title: "东南角井盖移位整改待验收",
     priority: "S0",
     category: "井盖异常",
     source: "工单整改触发",
@@ -533,7 +533,7 @@ export const ROI_ITEMS = [
     priority: "S0",
     region: "学苑片区",
     requirement: "确认车辆、杂物、临时设施是否进入通道 ROI",
-    rule: "每日 09:30 / 整改后立即复检",
+    rule: "每日 09:30 / 整改后提交现场证据验收",
   },
   {
     id: "ROI-DRAIN-03",
@@ -563,7 +563,7 @@ export const ROI_ITEMS = [
     priority: "S0",
     region: "东南角",
     requirement: "确认缺失、移位和周边沉降",
-    rule: "整改完成后自动复检",
+    rule: "现场证据验收；争议或证据不足时按需无人机复检",
   },
   {
     id: "ROI-ROAD-12",
@@ -592,8 +592,8 @@ export const PERFORMANCE = {
   stages: [
     { label: "发现 → 复核", value: "22 分钟", percent: 64 },
     { label: "复核 → 派单", value: "13 分钟", percent: 79 },
-    { label: "整改 → 复检", value: "2.6 小时", percent: 52 },
-    { label: "复检 → 关闭", value: "18 分钟", percent: 73 },
+    { label: "整改 → 验收", value: "2.6 小时", percent: 52 },
+    { label: "验收 → 关闭", value: "18 分钟", percent: 73 },
   ],
 };
 

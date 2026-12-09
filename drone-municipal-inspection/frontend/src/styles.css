@@ -4096,6 +4096,40 @@ svg {
   flex-wrap: wrap;
 }
 
+.map-import-requirements {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.map-import-requirements > div {
+  padding: 11px 13px;
+  border: 1px solid #d8e7f7;
+  border-radius: 10px;
+  background: #f7fbff;
+}
+
+.map-import-requirements strong {
+  display: block;
+  color: var(--navy-900);
+  font-size: 13px;
+}
+
+.map-import-requirements span {
+  display: block;
+  margin-top: 5px;
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.map-import-requirements code {
+  color: var(--blue-700);
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 11px;
+}
+
 @media (max-width: 1280px) {
   .verification-rule-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -4108,5 +4142,11 @@ svg {
 
   .verification-actions {
     justify-content: flex-start;
+  }
+}
+
+@media (max-width: 860px) {
+  .map-import-requirements {
+    grid-template-columns: 1fr;
   }
 }

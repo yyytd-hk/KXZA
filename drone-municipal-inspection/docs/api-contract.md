@@ -2,7 +2,7 @@
 
 版本：v0.1  
 基础路径：`/api`  
-认证方式：HttpOnly Cookie Session。当前本地 Node.js 服务已实现认证与账户接口，业务数据仍使用前端 Mock。
+认证方式：HttpOnly Cookie Session。认证、账户和当前可实现的业务接口已由 Node.js + SQLite 后端实现；真实地图、飞机控制和 YOLO 推理仍为明确标记的预留能力。
 
 ## 1. 通用约定
 
@@ -582,7 +582,7 @@ status
 
 ## 10. 地图图层导入
 
-动态事件地图下方提供地图与图层导入区域，支持 GeoJSON、KML、SHP ZIP、CSV、GeoTIFF 以及带地面控制点标定的 PNG/JPG。
+动态事件地图下方提供地图与图层导入区域，支持 GeoJSON、KML、SHP ZIP、CSV、GeoTIFF，以及包含 PNG/JPG 与同名世界文件的 ZIP。
 
 ### `GET /api/map-layers`
 

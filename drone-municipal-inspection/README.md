@@ -1,13 +1,14 @@
 # 空巡城安
 
-空巡城安是面向高风险事件的无人机市政巡检与闭环处置平台前端原型。当前版本覆盖登录、图形验证码、密码规则、三类身份工作区、优先级与时限设计、ROI 任务、事件复核、工单、现场证据验收、按需无人机复检，以及飞手手工航线设计工作台。
+空巡城安是面向高风险事件的无人机市政巡检与闭环处置平台。当前版本覆盖登录、图形验证码、密码规则、三类身份工作区、优先级与时限设计、ROI 任务、事件复核、工单、现场证据验收、按需无人机复检，以及飞手手工航线设计工作台。
 
 ## 技术方案
 
 - 原生 HTML / CSS / JavaScript ES Modules
-- 无第三方依赖、无 npm 下载、无构建步骤
-- 本地 Node.js 静态服务与认证服务
-- 本地认证用户库，业务数据当前使用 Mock
+- 无第三方运行依赖、无 npm 下载、无构建步骤
+- Node.js 24 + Node 自带 SQLite
+- 静态前端、认证服务、业务 API、审计与权限在同一服务中运行
+- 正式业务数据保存在 D 盘 SQLite，照片、视频和地图文件保存在 D 盘上传目录
 - 蓝白治理视觉，桌面端优先
 - 非登录页面使用“顶部导航 + 下方全宽内容”布局
 - 支持高德地图适配层预留，当前使用离线演示地图
@@ -20,7 +21,7 @@
 | 业务运营 | `operator01` | `Operator01` | 运营工作台 |
 | 现场执行 | `field01` | `Field01` | 我的任务 |
 
-可重复初始化这三组演示账号：
+可重复初始化或重置这三组演示账号：
 
 ```powershell
 D:\node\node.exe .\scripts\create-demo-accounts.mjs
@@ -47,7 +48,7 @@ D:\node\node.exe .\scripts\create-demo-accounts.mjs
 用户数据保存在 D 盘：
 
 ```text
-data/users.json
+data/kxza.db
 ```
 
 密码使用随机盐 + `scrypt` 哈希存储，不保存明文；认证会话使用 HttpOnly Cookie。
@@ -103,20 +104,25 @@ drone-municipal-inspection/
 │  ├─ index.html
 │  └─ src/
 │     ├─ app.js                 # 登录、路由、角色页面壳、交互
-│     ├─ api.js                 # API 契约常量与本地 Mock 服务
-│     ├─ data.js                # 演示数据、角色与优先级模型
+│     ├─ api.js                 # 正式后端 API 封装
+│     ├─ data.js                # 演示初始数据、角色与优先级模型
 │     ├─ pages-leader.js        # 管理领导页面
 │     ├─ pages-operations.js    # 业务运营页面
 │     ├─ pages-field.js         # 现场执行与航线设计
 │     ├─ styles.css             # 蓝白视觉系统
 │     └─ ui.js                  # 通用组件与工具
+├─ backend/
+│  ├─ database.mjs              # SQLite 表结构、演示数据和基础仓储
+│  └─ business-api.mjs          # 权限、任务、事件、工单、证据、地图等接口
 ├─ docs/
 │  ├─ api-contract.md
 │  └─ design-notes.md
 ├─ data/                        # 运行时自动生成，已加入 .gitignore
-│  └─ users.json                # scrypt 哈希后的本地演示用户
+│  ├─ kxza.db                   # SQLite 正式业务数据库
+│  └─ uploads/                  # 证据文件与地图文件
 ├─ scripts/
-│  └─ create-shortcut.ps1
+│  ├─ backend-smoke-check.mjs   # 后端接口与持久化冒烟测试
+│  └─ smoke-check.mjs           # 浏览器页面冒烟测试
 ├─ server.mjs
 ├─ start.bat
 └─ package.json
@@ -164,7 +170,7 @@ drone-municipal-inspection/
 
 ## 后端接入
 
-当前认证与账户接口已由 `server.mjs` 实现：
+当前认证、账户和业务接口已由 `server.mjs` 与 `backend/` 实现：
 
 - 图形验证码签发与一次性校验；
 - 注册；
@@ -172,13 +178,28 @@ drone-municipal-inspection/
 - 会话校验；
 - 退出登录；
 - 个人资料读取与修改；
-- 修改密码。
+- 修改密码；
+- 管理领导驾驶舱、风险督办和重大事项审批；
+- ROI、巡检规则、任务、事件和工单；
+- 整改证据上传、风险分级验收和 S0 管理确认；
+- 地图图层文件上传、待发布/已发布管理；
+- 航线草稿、版本和基础坐标校验；
+- 识别任务占位、设备占位、通知和审计日志。
 
-业务数据（任务、事件、工单等）当前仍使用前端 Mock。后端完成后：
+业务页面已逐步通过正式 API 读取和写入数据。飞机、地图底图和 YOLO 真模型尚未接入，其接口会明确返回占位状态：
 
-1. 将 `frontend/src/api.js` 中 `USE_DOMAIN_MOCK` 改为 `false`。
-2. 按 `docs/api-contract.md` 实现业务接口。
-3. 将本地用户库替换为正式数据库与权限系统。
+- 飞机：不发送真实起飞、返航或飞控任务；
+- 地图：可上传和保存文件，但尚不提供真实底图、地图圈画和最终空间安全校验；
+- YOLO：可创建识别任务和保存结果，但不执行真实模型推理。
+
+后端测试：
+
+```powershell
+D:\node\node.exe .\scripts\backend-smoke-check.mjs
+D:\node\node.exe .\scripts\smoke-check.mjs
+```
+
+每次测试使用 `.cache` 下的独立临时数据库，不污染正式 `data/kxza.db`。
 
 ## 高德地图接入预留
 
@@ -204,4 +225,4 @@ frontend/src/map-adapter.js
 http://127.0.0.1:4173/api/health
 ```
 
-该地址返回前端静态服务、本地认证和用户数量状态。认证与账户以外的业务 `/api/*` 路径目前返回 `501`，用于提醒对应业务接口尚未接入。
+该地址返回 SQLite 数据库、用户数量，以及飞机、地图和 AI 的接入状态。尚未实现的真实飞机控制、真实地图能力和真实模型推理会返回明确的状态或错误码，不会伪造成功结果。

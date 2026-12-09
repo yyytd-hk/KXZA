@@ -56,6 +56,22 @@ export function refreshMapLayerList() {
   if (container) container.innerHTML = mapLayerRows();
 }
 
+export function replaceMapLayers(layers) {
+  mapLayers.splice(
+    0,
+    mapLayers.length,
+    ...layers.map((layer) => ({
+      id: layer.id,
+      name: layer.name,
+      type: layer.type,
+      coordinateSystem: layer.coordinateSystem,
+      featureSummary: layer.featureSummary || "待解析要素",
+      status: layer.status === "PUBLISHED" ? "已发布" : "待发布",
+    })),
+  );
+  refreshMapLayerList();
+}
+
 export function registerImportedMapLayer(layer) {
   mapLayers.unshift({
     id: layer.id,
@@ -172,7 +188,7 @@ function opsRoi() {
               <div class="detail-row"><span>风险等级</span><b>${priorityBadge("S0", true)}</b></div>
               <div class="detail-row"><span>巡检周期</span><b>每日 09:30</b></div>
               <div class="detail-row"><span>事件触发</span><b>火灾警情 / 投诉 / 重大活动</b></div>
-              <div class="detail-row"><span>复检要求</span><b>整改提交后优先同点位复检</b></div>
+              <div class="detail-row"><span>复检要求</span><b>现场证据优先；争议或证据不足时按需复检</b></div>
               <div class="detail-row"><span>拍摄要求</span><b>俯视 25m，每个 ROI ≥ 2 张</b></div>
             </div>
           </div>
@@ -251,17 +267,35 @@ function opsEvents() {
       <div class="card-head">
         <div>
           <div class="card-title">地图与图层导入</div>
-          <div class="card-extra">在当前动态事件地图下方导入底图、设施图层或 ROI 数据</div>
+          <div class="card-extra">导入后先解析预览，核对文件范围、坐标系和要素数量，再发布到事件地图</div>
         </div>
         ${statusPill("支持预览后发布", "blue")}
       </div>
       <div class="card-body">
+        <div class="map-import-requirements" aria-label="地图文件类型和上传要求">
+          <div>
+            <strong>矢量图层</strong>
+            <span><code>.geojson / .json / .kml</code>；SHP 请压缩为 ZIP，且必须包含同名 <code>.shp</code>、<code>.shx</code>、<code>.dbf</code>、<code>.prj</code> 文件。</span>
+          </div>
+          <div>
+            <strong>点位表格</strong>
+            <span><code>.csv</code> 必须包含 <code>name</code>、<code>longitude</code>、<code>latitude</code> 列，可选 <code>category</code>、<code>priority</code>、<code>department</code>。</span>
+          </div>
+          <div>
+            <strong>地理影像</strong>
+            <span><code>.tif / .tiff</code> 必须带空间参考；<code>.png / .jpg</code> 必须与同名世界文件（如 <code>.jgw / .pgw</code>）一并打包为 ZIP。</span>
+          </div>
+          <div>
+            <strong>统一要求</strong>
+            <span>GeoJSON/JSON/KML/CSV 不超过 50 MB，ZIP/GeoTIFF 不超过 200 MB；必须明确选择 WGS84、GCJ-02 或 CGCS2000。不支持加密、损坏或缺少坐标信息的文件，导入后需人工核对范围再发布。</span>
+          </div>
+        </div>
         <div class="map-import-grid">
           <div class="map-upload-zone" id="map-upload-zone" data-action="select-map-file" tabindex="0" role="button">
-            <input id="map-file-input" type="file" accept=".geojson,.json,.kml,.zip,.csv,.tif,.tiff,.png,.jpg,.jpeg" hidden />
+            <input id="map-file-input" type="file" accept=".geojson,.json,.kml,.zip,.csv,.tif,.tiff" hidden />
             <span class="map-upload-icon">图</span>
             <strong>选择或拖入地图文件</strong>
-            <p>支持 GeoJSON、KML、SHP ZIP、CSV、GeoTIFF 及带坐标标定的 PNG/JPG</p>
+            <p>支持 GeoJSON、KML、SHP/影像 ZIP、CSV 和带空间参考的 GeoTIFF</p>
             <button class="secondary-btn" type="button" data-action="select-map-file">选择文件</button>
           </div>
           <div class="map-import-settings">

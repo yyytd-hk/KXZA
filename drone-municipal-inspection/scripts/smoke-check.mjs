@@ -592,6 +592,22 @@ try {
   ) {
     throw new Error(`Field route workbench was not rendered: ${JSON.stringify(fieldChecks)}`);
   }
+  await evaluate(`document.querySelector('[data-action="save-route"]').click()`);
+  await sleep(500);
+  const routeSaveToast = await evaluate(
+    `[...document.querySelectorAll(".toast")].map((item) => item.textContent).join(" ")`,
+  );
+  if (!routeSaveToast.includes("航线草稿")) {
+    throw new Error("Route draft was not saved through the backend API.");
+  }
+  await evaluate(`document.querySelector('[data-action="validate-route"]').click()`);
+  await sleep(500);
+  const routeValidationToast = await evaluate(
+    `[...document.querySelectorAll(".toast")].map((item) => item.textContent).join(" ")`,
+  );
+  if (!routeValidationToast.includes("基础校验未通过")) {
+    throw new Error("Route draft should require real map coordinates before validation.");
+  }
   await screenshot("04-field-route.png");
 
   const routeChecks = ["leader-dashboard", "leader-risks", "leader-approvals"];

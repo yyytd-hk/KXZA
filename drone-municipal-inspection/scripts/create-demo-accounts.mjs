@@ -1,14 +1,7 @@
 import { randomBytes, randomUUID, scrypt as scryptCallback } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { DATABASE_FILE, db } from "../backend/database.mjs";
 
-const projectRoot = fileURLToPath(new URL("..", import.meta.url));
-const dataDirectory = process.env.KXZA_DATA_DIR
-  ? process.env.KXZA_DATA_DIR
-  : join(projectRoot, "data");
-const usersFile = join(dataDirectory, "users.json");
 const scrypt = promisify(scryptCallback);
 
 const demoAccounts = [
@@ -44,45 +37,64 @@ async function hashPassword(password) {
   };
 }
 
-await mkdir(dataDirectory, { recursive: true });
-let existingUsers = [];
-try {
-  existingUsers = JSON.parse(await readFile(usersFile, "utf8"));
-} catch (error) {
-  if (error.code !== "ENOENT") throw error;
-}
-
-const demoUsernames = new Set([
-  "leader",
-  "ops",
-  "field",
-  ...demoAccounts.map((account) => account.username),
-]);
-const preservedUsers = existingUsers.filter((user) => !demoUsernames.has(user.username));
-const now = new Date().toISOString();
+const insert = db.prepare(`
+  INSERT INTO users (
+    id, username, name, department, role, password_hash, salt, status,
+    created_at, updated_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
+`);
+const update = db.prepare(`
+  UPDATE users SET
+    name = ?, department = ?, role = ?, password_hash = ?, salt = ?,
+    status = 'active', updated_at = ?
+  WHERE username = ?
+`);
 
 for (const account of demoAccounts) {
+  const now = new Date().toISOString();
   const password = await hashPassword(account.password);
-  preservedUsers.push({
-    id: randomUUID(),
-    username: account.username,
-    name: account.name,
-    department: account.department,
-    role: account.role,
-    passwordHash: password.hash,
-    salt: password.salt,
-    status: "active",
-    createdAt: now,
-    updatedAt: now,
-  });
+  const existing = db
+    .prepare("SELECT id FROM users WHERE username = ? COLLATE NOCASE")
+    .get(account.username);
+  if (existing) {
+    update.run(
+      account.name,
+      account.department,
+      account.role,
+      password.hash,
+      password.salt,
+      now,
+      account.username,
+    );
+  } else {
+    insert.run(
+      randomUUID(),
+      account.username,
+      account.name,
+      account.department,
+      account.role,
+      password.hash,
+      password.salt,
+      now,
+      now,
+    );
+  }
 }
 
-await writeFile(usersFile, `${JSON.stringify(preservedUsers, null, 2)}\n`, "utf8");
+db.prepare(`
+  DELETE FROM sessions WHERE user_id IN (
+    SELECT id FROM users WHERE username IN (?, ?, ?)
+  )
+`).run(
+  demoAccounts[0].username,
+  demoAccounts[1].username,
+  demoAccounts[2].username,
+);
 
-console.log("Demo accounts created:");
+console.log("SQLite 演示账号已初始化：");
 for (const account of demoAccounts) {
   console.log(
     `${account.role.padEnd(10)} ${account.username.padEnd(12)} ${account.password}`,
   );
 }
-console.log(`User database: ${usersFile}`);
+console.log(`数据库文件：${DATABASE_FILE}`);

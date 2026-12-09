@@ -1,17 +1,4 @@
-import {
-  APPROVALS,
-  EVENTS,
-  FLIGHT_RECORDS,
-  FLIGHT_TASKS,
-  LEADER_STATS,
-  OPS_STATS,
-  PERFORMANCE,
-  PRIORITY_META,
-  RISKS,
-  ROI_ITEMS,
-  TASKS,
-  WORK_ORDERS,
-} from "./data.js";
+import { PRIORITY_META } from "./data.js";
 
 export const API_ENDPOINTS = {
   captcha: "/api/auth/captcha",
@@ -25,6 +12,7 @@ export const API_ENDPOINTS = {
   leaderRisks: "/api/leader/risks",
   leaderApprovals: "/api/leader/approvals",
   leaderPerformance: "/api/leader/performance",
+  operationsDashboard: "/api/operations/dashboard",
   rois: "/api/rois",
   rules: "/api/inspection-rules",
   tasks: "/api/tasks",
@@ -37,9 +25,14 @@ export const API_ENDPOINTS = {
   uploadEvidence: "/api/files/evidence",
   mapLayers: "/api/map-layers",
   mapLayerImport: "/api/map-layers/import",
+  recognitionJobs: "/api/recognition-jobs",
+  auditLogs: "/api/audit-logs",
+  departments: "/api/departments",
+  devices: "/api/devices",
+  notifications: "/api/notifications",
 };
 
-const USE_DOMAIN_MOCK = true;
+const USE_DOMAIN_MOCK = false;
 const API_BASE_URL = "";
 
 export const PASSWORD_PATTERN = /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{6,}$/;
@@ -52,18 +45,17 @@ export function getPasswordRuleText() {
   return "不少于 6 位，必须同时包含英文字母和数字，且只允许英文字母和数字";
 }
 
-function delay(ms = 180) {
-  return new Promise((resolve) => window.setTimeout(resolve, ms));
-}
-
 async function request(path, options = {}) {
+  const headers = new Headers(options.headers || {});
+  const isFormData = options.body instanceof FormData;
+  if (options.body && !isFormData && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  headers.set("Accept", "application/json");
   const response = await fetch(`${API_BASE_URL}${path}`, {
     credentials: "include",
-    headers: {
-      "Content-Type": "application/json",
-      ...(options.headers || {}),
-    },
     ...options,
+    headers,
   });
 
   const payload = await response.json().catch(() => ({}));
@@ -131,142 +123,203 @@ export const api = {
   },
 
   async getLeaderDashboard() {
-    return {
-      stats: LEADER_STATS,
-      risks: RISKS,
-      prioritySummary: [
-        { code: "S0", count: 2, note: "立即响应" },
-        { code: "S1", count: 4, note: "原则上当日处置" },
-        { code: "S2", count: 7, note: "24 小时内安排" },
-        { code: "S3", count: 12, note: "按计划安排" },
-      ],
-      performance: PERFORMANCE,
-    };
+    return request(API_ENDPOINTS.leaderDashboard);
   },
 
   async getRisks() {
-    return [...RISKS].sort((a, b) => a.priority.localeCompare(b.priority));
+    return request(API_ENDPOINTS.leaderRisks);
   },
 
   async getApprovals() {
-    return APPROVALS;
+    return request(API_ENDPOINTS.leaderApprovals);
   },
 
   async getPerformance() {
-    return PERFORMANCE;
+    return request(API_ENDPOINTS.leaderPerformance);
   },
 
   async getOperationsDashboard() {
-    return {
-      stats: OPS_STATS,
-      tasks: TASKS,
-      events: EVENTS,
-      workOrders: WORK_ORDERS,
-    };
+    return request(API_ENDPOINTS.operationsDashboard);
   },
 
   async getRois() {
-    return ROI_ITEMS;
+    return request(API_ENDPOINTS.rois);
   },
 
   async getTasks() {
-    return [...TASKS].sort((a, b) => a.priority.localeCompare(b.priority));
+    return request(API_ENDPOINTS.tasks);
   },
 
   async createTask(payload) {
-    await delay();
-    const task = {
-      id: `TASK-${Date.now().toString().slice(-8)}`,
-      status: "待飞手规划",
-      statusTone: "blue",
-      owner: "待分配",
-      ...payload,
-    };
-    TASKS.unshift(task);
-    return task;
+    return request(API_ENDPOINTS.tasks, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async dispatchTask(taskId, owner = "现场执行组") {
+    return request(`${API_ENDPOINTS.tasks}/${encodeURIComponent(taskId)}/dispatch`, {
+      method: "POST",
+      body: JSON.stringify({ owner }),
+    });
   },
 
   async getEvents() {
-    return EVENTS;
+    return request(API_ENDPOINTS.events);
   },
 
   async reviewEvent(eventId, decision, note = "") {
-    await delay();
-    const event = EVENTS.find((item) => item.id === eventId);
-    if (!event) {
-      throw new Error("事件不存在");
-    }
-    event.status = decision === "confirm" ? "已确认" : "已驳回";
-    event.reviewNote = note;
-    return event;
+    return request(`${API_ENDPOINTS.events}/${encodeURIComponent(eventId)}/review`, {
+      method: "POST",
+      body: JSON.stringify({ decision, note }),
+    });
   },
 
   async getWorkOrders() {
-    return WORK_ORDERS;
+    return request(API_ENDPOINTS.workOrders);
   },
 
   async getFieldTasks() {
-    return FLIGHT_TASKS;
+    return request(API_ENDPOINTS.fieldTasks);
   },
 
   async getFlightRecords() {
-    return FLIGHT_RECORDS;
+    return request(API_ENDPOINTS.sorties);
   },
 
   async saveRoutePlan({ taskId, version, waypoints, parameters }) {
-    await delay(240);
-    return {
-      id: `ROUTE-${Date.now().toString().slice(-8)}`,
-      taskId,
-      version,
-      waypoints,
-      parameters,
-      status: "draft",
-      savedAt: new Date().toISOString(),
-    };
+    return request(API_ENDPOINTS.routePlans, {
+      method: "POST",
+      body: JSON.stringify({
+        taskId,
+        version,
+        waypoints,
+        parameters,
+        coordinateSystem: "WGS84",
+      }),
+    });
   },
 
-  async submitRectification({ workOrderId, note, photos }) {
-    await delay(240);
-    return {
-      workOrderId,
-      note,
-      photoCount: photos.length,
-      captureSource: "APP_CAMERA",
-      status: "PENDING_OPERATIONS_REVIEW",
-      submittedAt: new Date().toISOString(),
-    };
+  async validateRoutePlan(routePlanId) {
+    return request(
+      `${API_ENDPOINTS.routePlans}/${encodeURIComponent(routePlanId)}/validate`,
+      {
+        method: "POST",
+        body: "{}",
+      },
+    );
+  },
+
+  async submitRectification({ workOrderId, note, files = [], capturedLocation = null }) {
+    const evidenceFileIds = [];
+    for (const file of files) {
+      const form = new FormData();
+      form.append("file", file, file.name);
+      form.append("workOrderId", workOrderId);
+      form.append("capturedAt", new Date().toISOString());
+      if (Number.isFinite(capturedLocation?.longitude)) {
+        form.append("longitude", String(capturedLocation.longitude));
+      }
+      if (Number.isFinite(capturedLocation?.latitude)) {
+        form.append("latitude", String(capturedLocation.latitude));
+      }
+      form.append("captureSource", "APP_CAMERA");
+      const uploaded = await request(API_ENDPOINTS.uploadEvidence, {
+        method: "POST",
+        body: form,
+      });
+      evidenceFileIds.push(uploaded.fileId);
+    }
+    return request(
+      `${API_ENDPOINTS.workOrders}/${encodeURIComponent(workOrderId)}/rectification`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          workOrderId,
+          note,
+          evidenceFileIds,
+          captureSource: "APP_CAMERA",
+        }),
+      },
+    );
   },
 
   async reviewRectificationEvidence({ workOrderId, decision, method, comment }) {
-    await delay(240);
-    return {
-      workOrderId,
-      decision,
-      method,
-      comment,
-      requiresManagementConfirmation: method === "PHOTO" && decision === "PASS",
-      reviewedAt: new Date().toISOString(),
-    };
+    return request(
+      `${API_ENDPOINTS.workOrders}/${encodeURIComponent(workOrderId)}/verify-evidence`,
+      {
+        method: "POST",
+        body: JSON.stringify({ decision, method, comment }),
+      },
+    );
   },
 
-  async importMapLayer(payload) {
-    await delay(320);
-    return {
-      id: `MAP-${Date.now().toString().slice(-8)}`,
-      ...payload,
-      status: "PENDING_PUBLISH",
-      importedAt: new Date().toISOString(),
-    };
+  async importMapLayer(payload, file = null) {
+    if (file) {
+      const form = new FormData();
+      form.append("file", file, file.name);
+      for (const [key, value] of Object.entries(payload)) {
+        if (value != null) form.append(key, String(value));
+      }
+      return request(API_ENDPOINTS.mapLayerImport, {
+        method: "POST",
+        body: form,
+      });
+    }
+    return request(API_ENDPOINTS.mapLayerImport, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
   },
 
   async publishMapLayer(layerId) {
-    await delay(220);
-    return {
-      id: layerId,
-      status: "PUBLISHED",
-      publishedAt: new Date().toISOString(),
-    };
+    return request(
+      `${API_ENDPOINTS.mapLayers}/${encodeURIComponent(layerId)}/publish`,
+      {
+        method: "POST",
+        body: "{}",
+      },
+    );
+  },
+
+  async getMapLayers() {
+    return request(API_ENDPOINTS.mapLayers);
+  },
+
+  async urgeRisk(riskId, comment = "") {
+    return request(`${API_ENDPOINTS.leaderRisks}/${encodeURIComponent(riskId)}/urge`, {
+      method: "POST",
+      body: JSON.stringify({ comment }),
+    });
+  },
+
+  async reviewApproval(approvalId, action, comment = "") {
+    return request(
+      `${API_ENDPOINTS.leaderApprovals}/${encodeURIComponent(approvalId)}/${action}`,
+      {
+        method: "POST",
+        body: JSON.stringify({ comment }),
+      },
+    );
+  },
+
+  async getDepartments() {
+    return request(API_ENDPOINTS.departments);
+  },
+
+  async getNotifications(status = "") {
+    const query = status ? `?status=${encodeURIComponent(status)}` : "";
+    return request(`${API_ENDPOINTS.notifications}${query}`);
+  },
+
+  async markNotificationRead(notificationId) {
+    return request(
+      `${API_ENDPOINTS.notifications}/${encodeURIComponent(notificationId)}/read`,
+      {
+        method: "POST",
+        body: "{}",
+      },
+    );
   },
 
   getPriorityMeta(code) {

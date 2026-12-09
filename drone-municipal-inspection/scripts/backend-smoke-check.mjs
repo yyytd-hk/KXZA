@@ -1,0 +1,383 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdir } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const projectDirectory = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const runId = `backend-${Date.now()}`;
+const dataDirectory = resolve(projectDirectory, ".cache", runId);
+const port = 4300 + Math.floor(Math.random() * 300);
+const baseUrl = `http://127.0.0.1:${port}`;
+
+await mkdir(dataDirectory, { recursive: true });
+
+function startServer() {
+  return spawn(process.execPath, ["server.mjs"], {
+    cwd: projectDirectory,
+    env: {
+      ...process.env,
+      KXZA_PORT: String(port),
+      KXZA_DATA_DIR: dataDirectory,
+      KXZA_SEED_DEMO: "true",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
+  });
+}
+
+async function waitForServer() {
+  for (let attempt = 0; attempt < 80; attempt += 1) {
+    try {
+      const response = await fetch(`${baseUrl}/api/health`);
+      if (response.ok) return;
+    } catch {
+      // The server is still starting.
+    }
+    await new Promise((resolveDelay) => setTimeout(resolveDelay, 100));
+  }
+  throw new Error("Backend smoke server did not become ready.");
+}
+
+async function stopServer(child) {
+  if (!child || child.exitCode != null) return;
+  child.kill();
+  await Promise.race([
+    once(child, "exit"),
+    new Promise((resolveDelay) => setTimeout(resolveDelay, 3000)),
+  ]);
+}
+
+let cookie = "";
+
+async function request(path, options = {}) {
+  const headers = new Headers(options.headers || {});
+  if (cookie) headers.set("Cookie", cookie);
+  const isForm = options.body instanceof FormData;
+  if (options.body && !isForm && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  const response = await fetch(`${baseUrl}${path}`, {
+    ...options,
+    headers,
+  });
+  const setCookie = response.headers.getSetCookie?.()[0] || response.headers.get("set-cookie");
+  if (setCookie) cookie = setCookie.split(";")[0];
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || payload.code !== 0) {
+    const error = new Error(payload.message || `HTTP ${response.status}`);
+    error.status = response.status;
+    error.code = payload.code;
+    throw error;
+  }
+  return payload.data;
+}
+
+function decodeCaptcha(imageDataUri) {
+  const encoded = String(imageDataUri).split(",", 2)[1];
+  const svg = Buffer.from(encoded, "base64").toString("utf8");
+  return [...svg.matchAll(/<text[^>]*>([^<]+)<\/text>/g)]
+    .map((match) => match[1])
+    .join("");
+}
+
+async function login(role, username, password) {
+  cookie = "";
+  const captcha = await request("/api/auth/captcha", { cache: "no-store" });
+  const captchaCode = decodeCaptcha(captcha.imageDataUri);
+  assert.equal(captchaCode.length, 4, "Captcha should contain four characters.");
+  const result = await request("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify({
+      username,
+      password,
+      role,
+      captchaId: captcha.captchaId,
+      captchaCode,
+    }),
+  });
+  assert.equal(result.user.role, role);
+  return result.user;
+}
+
+async function logout() {
+  await request("/api/auth/logout", { method: "POST" });
+  cookie = "";
+}
+
+const server = startServer();
+let serverLogs = "";
+server.stdout.on("data", (chunk) => {
+  serverLogs += chunk.toString();
+});
+server.stderr.on("data", (chunk) => {
+  serverLogs += chunk.toString();
+});
+
+try {
+  await waitForServer();
+  const health = await request("/api/health");
+  assert.equal(health.mode, "sqlite-database");
+  assert.equal(health.users, 3);
+  assert.equal(health.aircraftIntegration, "pending");
+
+  await login("leader", "manager01", "Manager01");
+  const leaderDashboard = await request("/api/leader/dashboard");
+  assert.ok(leaderDashboard.stats.length === 4);
+  assert.ok(leaderDashboard.risks.length >= 5);
+  const auditLogs = await request("/api/audit-logs?limit=20");
+  assert.ok(Array.isArray(auditLogs));
+
+  await logout();
+  await login("operations", "operator01", "Operator01");
+  let forbiddenStatus = 0;
+  try {
+    await request("/api/leader/dashboard");
+  } catch (error) {
+    forbiddenStatus = error.status;
+  }
+  assert.equal(forbiddenStatus, 403);
+  const dashboard = await request("/api/operations/dashboard");
+  assert.ok(dashboard.tasks.length >= 5);
+
+  const task = await request("/api/tasks", {
+    method: "POST",
+    body: JSON.stringify({
+      title: "后端联调测试任务",
+      priority: "S1",
+      type: "人工任务",
+      source: "后端冒烟测试",
+      region: "测试片区",
+      rois: 1,
+      status: "待飞手规划",
+      statusTone: "blue",
+      deadline: "今日 18:00 前",
+      deadlineTone: "warning",
+      requirement: "使用测试 ROI 完成流程联调",
+      owner: "王飞手",
+    }),
+  });
+  assert.equal(task.title, "后端联调测试任务");
+
+  const mapForm = new FormData();
+  mapForm.append(
+    "file",
+    new Blob(
+      [
+        JSON.stringify({
+          type: "FeatureCollection",
+          features: [
+            {
+              type: "Feature",
+              properties: { name: "测试设施" },
+              geometry: { type: "Point", coordinates: [121.4737, 31.23042] },
+            },
+          ],
+        }),
+      ],
+      { type: "application/geo+json" },
+    ),
+    "backend-smoke.geojson",
+  );
+  mapForm.append("name", "测试 GeoJSON 图层");
+  mapForm.append("type", "设施资产图层");
+  mapForm.append("coordinateSystem", "WGS84");
+  mapForm.append("importMode", "新图层");
+  mapForm.append("featureSummary", "1 个测试要素");
+  const importedLayer = await request("/api/map-layers/import", {
+    method: "POST",
+    body: mapForm,
+  });
+  assert.equal(importedLayer.status, "PENDING_PUBLISH");
+  const publishedLayer = await request(
+    `/api/map-layers/${encodeURIComponent(importedLayer.id)}/publish`,
+    { method: "POST", body: "{}" },
+  );
+  assert.equal(publishedLayer.status, "PUBLISHED");
+
+  const invalidCsvForm = new FormData();
+  invalidCsvForm.append(
+    "file",
+    new Blob(["category,value\n排水,1"], { type: "text/csv" }),
+    "invalid.csv",
+  );
+  invalidCsvForm.append("name", "无效 CSV");
+  invalidCsvForm.append("type", "设施资产图层");
+  invalidCsvForm.append("coordinateSystem", "WGS84");
+  invalidCsvForm.append("importMode", "新图层");
+  let invalidCsvCode = "";
+  try {
+    await request("/api/map-layers/import", {
+      method: "POST",
+      body: invalidCsvForm,
+    });
+  } catch (error) {
+    invalidCsvCode = error.code;
+  }
+  assert.equal(invalidCsvCode, "INVALID_CSV_HEADER");
+
+  const verification = await request("/api/work-orders/WO-1207-004/verify-evidence", {
+    method: "POST",
+    body: JSON.stringify({
+      decision: "PASS",
+      method: "PHOTO",
+      comment: "测试 S0 现场证据初验通过",
+    }),
+  });
+  assert.equal(verification.requiresManagementConfirmation, true);
+  assert.ok(verification.approval?.id);
+
+  await logout();
+  await login("field", "field01", "Field01");
+  const fieldTasks = await request("/api/field/my-tasks");
+  assert.ok(fieldTasks.some((item) => item.id === task.id));
+
+  const route = await request("/api/route-plans", {
+    method: "POST",
+    body: JSON.stringify({
+      taskId: task.id,
+      waypoints: [
+        {
+          sequence: 1,
+          longitude: 121.4737,
+          latitude: 31.23042,
+          altitudeM: 25,
+          action: "TAKE_PHOTO",
+        },
+        {
+          sequence: 2,
+          longitude: 121.4741,
+          latitude: 31.23055,
+          altitudeM: 25,
+          action: "RETURN_HOME",
+        },
+      ],
+      parameters: { altitude: 25, speed: 4.5, hover: 3 },
+      coordinateSystem: "WGS84",
+    }),
+  });
+  assert.equal(route.status, "draft");
+  const validation = await request(`/api/route-plans/${encodeURIComponent(route.id)}/validate`, {
+    method: "POST",
+    body: "{}",
+  });
+  assert.equal(validation.level, "BASIC");
+  assert.equal(validation.valid, true);
+
+  let freezeStatus = 0;
+  try {
+    await request(`/api/route-plans/${encodeURIComponent(route.id)}/freeze`, {
+      method: "POST",
+      body: "{}",
+    });
+  } catch (error) {
+    freezeStatus = error.status;
+  }
+  assert.equal(freezeStatus, 409);
+
+  let telemetryCode = "";
+  try {
+    await request("/api/sorties/SORTIE-DEMO/telemetry");
+  } catch (error) {
+    telemetryCode = error.code;
+  }
+  assert.equal(telemetryCode, "TELEMETRY_NOT_READY");
+
+  const evidenceForm = new FormData();
+  const evidenceBlob = new Blob([Buffer.from("backend smoke evidence")], {
+    type: "image/jpeg",
+  });
+  evidenceForm.append("file", evidenceBlob, "rectification-proof.jpg");
+  evidenceForm.append("workOrderId", "WO-1207-004");
+  evidenceForm.append("capturedAt", new Date().toISOString());
+  evidenceForm.append("longitude", "121.4737");
+  evidenceForm.append("latitude", "31.23042");
+  evidenceForm.append("captureSource", "APP_CAMERA");
+  const uploaded = await request("/api/files/evidence", {
+    method: "POST",
+    body: evidenceForm,
+  });
+  assert.match(uploaded.sha256, /^[a-f0-9]{64}$/);
+  assert.equal(uploaded.captureSource, "APP_CAMERA");
+  const downloadedEvidence = await fetch(`${baseUrl}${uploaded.url}`, {
+    headers: { Cookie: cookie },
+  });
+  assert.equal(downloadedEvidence.status, 200);
+  assert.equal(await downloadedEvidence.text(), "backend smoke evidence");
+
+  const rectification = await request("/api/work-orders/WO-1207-004/rectification", {
+    method: "POST",
+    body: JSON.stringify({
+      note: "测试整改说明：现场问题已处理",
+      evidenceFileIds: [uploaded.fileId],
+      captureSource: "APP_CAMERA",
+    }),
+  });
+  assert.equal(rectification.status, "待业务运营验收");
+  await logout();
+  await login("operations", "operator01", "Operator01");
+  const operationsNotifications = await request("/api/notifications");
+  assert.ok(
+    operationsNotifications.some((item) => item.type === "rectification_submitted"),
+    "Rectification should notify business operations.",
+  );
+
+  await logout();
+  await login("leader", "manager01", "Manager01");
+  const leaderNotifications = await request("/api/notifications");
+  assert.ok(
+    leaderNotifications.some((item) => item.type === "management_confirmation"),
+    "S0 verification should notify management.",
+  );
+  const approvals = await request("/api/leader/approvals?status=pending");
+  const createdApproval = approvals.find((item) => item.id === verification.approval.id);
+  assert.ok(createdApproval, "S0 verification should create a management approval.");
+  await request(`/api/leader/approvals/${encodeURIComponent(createdApproval.id)}/approve`, {
+    method: "POST",
+    body: JSON.stringify({ comment: "后端冒烟测试批准" }),
+  });
+  const workOrders = await request("/api/work-orders");
+  const closedOrder = workOrders.find((item) => item.id === "WO-1207-004");
+  assert.equal(closedOrder.column, "closed");
+  const finalAuditLogs = await request("/api/audit-logs?limit=100");
+  assert.ok(finalAuditLogs.length >= 5);
+
+  await stopServer(server);
+  const restartedServer = startServer();
+  server.stdout.destroy();
+  server.stderr.destroy();
+  restartedServer.stdout.on("data", () => {});
+  restartedServer.stderr.on("data", (chunk) => {
+    serverLogs += chunk.toString();
+  });
+  await waitForServer();
+  const persistedUser = await request("/api/auth/me");
+  assert.equal(persistedUser.username, "manager01");
+  await stopServer(restartedServer);
+
+  console.log(
+    JSON.stringify(
+      {
+        passed: true,
+        health,
+        taskId: task.id,
+        routeId: route.id,
+        routeValidation: validation,
+        importedLayerId: importedLayer.id,
+        evidenceFileId: uploaded.fileId,
+        closeApprovalId: createdApproval.id,
+        auditLogCount: finalAuditLogs.length,
+        sessionPersistedAfterRestart: true,
+        databaseDirectory: dataDirectory,
+      },
+      null,
+      2,
+    ),
+  );
+} catch (error) {
+  console.error(error);
+  if (serverLogs) console.error(serverLogs);
+  await stopServer(server);
+  process.exitCode = 1;
+}

@@ -1,13 +1,29 @@
 import { api, getPasswordRuleText, validatePassword } from "./api.js";
-import { APPROVALS, DEPARTMENT_OPTIONS, EVENTS, RISKS, ROLE_META } from "./data.js";
+import {
+  APPROVALS,
+  DEPARTMENT_OPTIONS,
+  EVENTS,
+  FLIGHT_RECORDS,
+  FLIGHT_TASKS,
+  LEADER_STATS,
+  OPS_STATS,
+  PERFORMANCE,
+  RISKS,
+  ROI_ITEMS,
+  ROLE_META,
+  TASKS,
+  WORK_ORDERS,
+} from "./data.js";
 import { renderLeaderPage } from "./pages-leader.js";
 import {
   publishImportedMapLayer,
   registerImportedMapLayer,
+  replaceMapLayers,
   renderOperationsPage,
 } from "./pages-operations.js";
 import {
   clearRoutePoints,
+  getRouteDraft,
   mountFieldPage,
   renderFieldPage,
 } from "./pages-field.js";
@@ -30,6 +46,7 @@ let authMode = "login";
 let captchaId = "";
 let pendingMapFile = null;
 let pendingMapPreview = null;
+let activeRoutePlanId = null;
 
 function loadSession() {
   try {
@@ -119,7 +136,7 @@ function renderLogin(errorMessage = "") {
         <div class="login-hero">
           <div class="login-eyebrow">Low-altitude city governance</div>
           <h1>让每一次低空巡检<span>形成治理闭环</span></h1>
-          <p>从高风险 ROI 任务到飞手航线设计、事件复核、工单整改与自动复检，用明确的优先级和时限组织城市治理。</p>
+          <p>从高风险 ROI 任务到飞手航线设计、事件复核、工单整改与现场证据验收，用明确的优先级和时限组织城市治理。</p>
         </div>
         <div class="login-flow" aria-label="业务流程">
           <span class="login-flow-item"><b>01</b>ROI 任务</span>
@@ -128,7 +145,7 @@ function renderLogin(errorMessage = "") {
           <span class="login-flow-separator">›</span>
           <span class="login-flow-item"><b>03</b>事件复核</span>
           <span class="login-flow-separator">›</span>
-          <span class="login-flow-item"><b>04</b>整改复检</span>
+          <span class="login-flow-item"><b>04</b>整改验收</span>
           <span class="login-flow-separator">›</span>
           <span class="login-flow-item"><b>05</b>闭环交付</span>
         </div>
@@ -437,10 +454,58 @@ function renderPage(role, pageId) {
   return renderFieldPage(pageId);
 }
 
-function render() {
+function replaceArray(target, nextItems) {
+  if (!Array.isArray(nextItems)) return;
+  target.splice(0, target.length, ...nextItems);
+}
+
+async function hydrateDomainData(role) {
+  if (role === "leader") {
+    const [dashboard, approvals] = await Promise.all([
+      api.getLeaderDashboard(),
+      api.getApprovals(),
+    ]);
+    replaceArray(LEADER_STATS, dashboard.stats);
+    replaceArray(RISKS, dashboard.risks);
+    replaceArray(APPROVALS, approvals);
+    if (dashboard.performance) {
+      Object.assign(PERFORMANCE, dashboard.performance);
+    }
+    return;
+  }
+
+  if (role === "operations") {
+    const [dashboard, rois, layers] = await Promise.all([
+      api.getOperationsDashboard(),
+      api.getRois(),
+      api.getMapLayers(),
+    ]);
+    replaceArray(OPS_STATS, dashboard.stats);
+    replaceArray(TASKS, dashboard.tasks);
+    replaceArray(EVENTS, dashboard.events);
+    replaceArray(WORK_ORDERS, dashboard.workOrders);
+    replaceArray(ROI_ITEMS, rois);
+    replaceMapLayers(layers);
+    return;
+  }
+
+  const [tasks, records] = await Promise.all([
+    api.getFieldTasks(),
+    api.getFlightRecords(),
+  ]);
+  replaceArray(FLIGHT_TASKS, tasks);
+  replaceArray(FLIGHT_RECORDS, records);
+}
+
+async function render() {
   if (!session) {
     renderLogin();
     return;
+  }
+  try {
+    await hydrateDomainData(session.user.role);
+  } catch (error) {
+    toast(`后端数据加载失败，暂时显示缓存数据：${error.message}`, "error");
   }
   renderAppShell(getCurrentPage() || ROLE_META[session.user.role].home);
 }
@@ -828,10 +893,12 @@ function openRectificationModal() {
         root.querySelector("#rectification-form").addEventListener("submit", async (event) => {
           event.preventDefault();
           const form = event.currentTarget;
+          const capturedLocation = await readCurrentLocation();
           await api.submitRectification({
             workOrderId: "WO-1207-001",
             note: form.elements.note.value.trim(),
-            photos: [...form.elements.photos.files].map((file) => file.name),
+            files: [...form.elements.photos.files],
+            capturedLocation,
           });
           close();
           toast("整改证据已提交，等待业务运营验收", "success");
@@ -839,6 +906,32 @@ function openRectificationModal() {
       },
     },
   );
+}
+
+async function readCurrentLocation() {
+  if (!navigator.geolocation) return null;
+  return new Promise((resolve) => {
+    const timeout = window.setTimeout(() => resolve(null), 2500);
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        window.clearTimeout(timeout);
+        resolve({
+          longitude: position.coords.longitude,
+          latitude: position.coords.latitude,
+          accuracy: position.coords.accuracy,
+        });
+      },
+      () => {
+        window.clearTimeout(timeout);
+        resolve(null);
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 2200,
+        maximumAge: 0,
+      },
+    );
+  });
 }
 
 async function reviewEvent(id, decision) {
@@ -1006,8 +1099,8 @@ async function previewMapFile(file = pendingMapFile) {
 
     if (extension === "zip") {
       pendingMapPreview = {
-        featureSummary: "SHP 压缩包",
-        details: "正式接入后由后端解压并检查 .shp、.shx、.dbf 和 .prj 文件。",
+        featureSummary: "地图 ZIP 压缩包",
+        details: "后端将检查完整 SHP 文件集，或影像主文件与同名世界文件。",
       };
       updateMapImportPreview(`
         <div class="map-preview-success">
@@ -1067,7 +1160,7 @@ async function confirmMapImport() {
       document.querySelector("#map-coordinate-system")?.value || "WGS84",
     importMode: document.querySelector("#map-import-mode")?.value || "新图层",
     featureSummary: pendingMapPreview.featureSummary,
-  });
+  }, pendingMapFile);
 
   registerImportedMapLayer(layer);
   updateMapImportPreview(`
@@ -1095,6 +1188,7 @@ async function publishMapLayer(layerId) {
 
 function bindGlobalActions() {
   document.addEventListener("click", async (event) => {
+    try {
     const routeButton = event.target.closest("[data-route]");
     if (routeButton) {
       navigate(routeButton.dataset.route);
@@ -1155,7 +1249,10 @@ function bindGlobalActions() {
     }
 
     if (action === "escalate-risk") {
+      await api.urgeRisk(actionButton.dataset.id, "管理领导发起催办");
+      document.querySelector("#modal-root").innerHTML = "";
       toast("催办已发送至责任部门，并记录审计日志", "success");
+      await render();
       return;
     }
 
@@ -1176,14 +1273,24 @@ function bindGlobalActions() {
     }
 
     if (action === "approve") {
-      toast("审批已通过，记录已写入审计日志", "success");
+      const comment =
+        document.querySelector("#approval-comment")?.value.trim() ||
+        "管理领导批准通过";
+      await api.reviewApproval(actionButton.dataset.id, "approve", comment);
       document.querySelector("#modal-root").innerHTML = "";
+      toast("审批已通过，记录已写入审计日志", "success");
+      await render();
       return;
     }
 
     if (action === "reject-approval") {
-      toast("事项已退回业务运营补充材料", "info");
+      const comment =
+        document.querySelector("#approval-comment")?.value.trim() ||
+        "请业务运营补充材料后重新提交";
+      await api.reviewApproval(actionButton.dataset.id, "reject", comment);
       document.querySelector("#modal-root").innerHTML = "";
+      toast("事项已退回业务运营补充材料", "info");
+      await render();
       return;
     }
 
@@ -1198,7 +1305,9 @@ function bindGlobalActions() {
     }
 
     if (action === "send-task") {
+      await api.dispatchTask(actionButton.dataset.id, "现场执行组");
       toast("ROI 任务已下发至现场执行人员", "success");
+      await render();
       return;
     }
 
@@ -1288,21 +1397,37 @@ function bindGlobalActions() {
     }
 
     if (action === "validate-route") {
-      toast("约束校验完成：禁飞区、建筑、电量与返航余量均通过", "success");
-      document.querySelector("#check-count").textContent = "3 项通过";
+      if (!activeRoutePlanId) {
+        toast("请先保存航线草稿，再执行基础坐标校验", "info");
+        return;
+      }
+      const validation = await api.validateRoutePlan(activeRoutePlanId);
+      document.querySelector("#check-count").textContent = validation.valid
+        ? "基础坐标通过"
+        : `${validation.issues.length} 项待处理`;
+      toast(
+        validation.valid
+          ? "基础坐标检查通过；地图禁飞区与飞机性能校验仍待接入"
+          : `基础校验未通过：${validation.issues.join("；")}`,
+        validation.valid ? "info" : "error",
+      );
       return;
     }
 
     if (action === "save-route") {
-      api
-        .saveRoutePlan({
-          taskId: "TASK-1207-001",
-          version: "V3",
-          waypoints: [],
-          parameters: { altitude: 25, speed: 4.5, hover: 3 },
-        })
-        .then(() => toast("航线 V3 已冻结，等待上传飞控", "success"))
-        .catch((error) => toast(error.message, "error"));
+      const draft = getRouteDraft();
+      if (!draft.waypoints.length) {
+        toast("航线没有航点，无法保存", "error");
+        return;
+      }
+      const route = await api.saveRoutePlan({
+        taskId: "TASK-1207-001",
+        version: "V3",
+        waypoints: draft.waypoints,
+        parameters: draft.parameters,
+      });
+      activeRoutePlanId = route.id;
+      toast(`航线草稿 ${route.id} 已保存，正式冻结等待地图与飞机能力接入`, "success");
       return;
     }
 
@@ -1313,12 +1438,20 @@ function bindGlobalActions() {
     }
 
     if (action === "start-flight" || action === "fake-upload") {
-      toast(action === "start-flight" ? "已发送起飞前任务确认" : "演示环境已模拟选择 2 张整改照片", "success");
+      toast(
+        action === "start-flight"
+          ? "飞机尚在开发中，当前不会发送真实起飞指令"
+          : "请使用整改反馈中的 App 现场取证入口",
+        "info",
+      );
       return;
     }
 
     if (action === "open-rectification" || action === "capture-rectification-evidence") {
       openRectificationModal();
+    }
+    } catch (error) {
+      toast(error.message || "操作失败，请稍后重试", "error");
     }
   });
 
@@ -1366,7 +1499,7 @@ function bindGlobalActions() {
   });
 }
 
-window.addEventListener("hashchange", render);
+window.addEventListener("hashchange", () => void render());
 
 async function bootstrap() {
   bindGlobalActions();

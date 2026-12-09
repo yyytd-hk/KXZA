@@ -167,8 +167,8 @@ function fieldRoute() {
         </div>
         <div class="route-footer-actions">
           <button class="ghost-btn" data-action="clear-route">清空航点</button>
-          <button class="secondary-btn" data-action="validate-route">约束校验</button>
-          <button class="primary-btn" data-action="save-route">保存并冻结</button>
+          <button class="secondary-btn" data-action="validate-route">基础校验</button>
+          <button class="primary-btn" data-action="save-route">保存航线草稿</button>
         </div>
       </footer>
     </section>
@@ -399,6 +399,28 @@ export function mountFieldPage(pageId, { toast }) {
 export function clearRoutePoints() {
   routePoints = [];
   renderRouteOverlay();
+}
+
+export function getRouteDraft() {
+  return {
+    waypoints: routePoints.map((point, index) => ({
+      sequence: index + 1,
+      mapX: point.x,
+      mapY: point.y,
+      label: point.label,
+      action:
+        index === 0
+          ? "TAKE_OFF"
+          : index === routePoints.length - 1
+            ? "RETURN_HOME"
+            : "TAKE_PHOTO",
+    })),
+    parameters: {
+      altitude: Number(document.querySelector("#altitude-range")?.value || 25),
+      speed: Number(document.querySelector("#speed-range")?.value || 4.5),
+      hover: Number(document.querySelector("#hover-range")?.value || 3),
+    },
+  };
 }
 
 export function resetRoutePoints() {

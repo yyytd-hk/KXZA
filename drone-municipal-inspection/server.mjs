@@ -1,5 +1,5 @@
 import { createReadStream, existsSync, statSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import {
   randomBytes,
@@ -10,20 +10,29 @@ import {
 import { extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import {
+  handleBusinessApi,
+  writeAudit,
+} from "./backend/business-api.mjs";
+import {
+  DATA_DIRECTORY,
+  DATABASE_FILE,
+  db,
+} from "./backend/database.mjs";
 
 const projectRoot = fileURLToPath(new URL("./frontend/", import.meta.url));
-const dataDirectory = process.env.KXZA_DATA_DIR
-  ? resolve(process.env.KXZA_DATA_DIR)
-  : fileURLToPath(new URL("./data/", import.meta.url));
+const dataDirectory = DATA_DIRECTORY;
 const usersFile = join(dataDirectory, "users.json");
 const host = process.env.KXZA_HOST || "127.0.0.1";
 const port = Number(process.env.KXZA_PORT || 4173);
 const scrypt = promisify(scryptCallback);
 
-const sessions = new Map();
 const captchas = new Map();
+const loginFailures = new Map();
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const CAPTCHA_TTL_MS = 2 * 60 * 1000;
+const LOGIN_FAILURE_WINDOW_MS = 5 * 60 * 1000;
+const LOGIN_FAILURE_LIMIT = 5;
 
 const mimeTypes = {
   ".html": "text/html; charset=utf-8",
@@ -50,17 +59,6 @@ class HttpError extends Error {
 const PASSWORD_PATTERN = /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{6,}$/;
 const USERNAME_PATTERN = /^[A-Za-z][A-Za-z0-9_]{3,23}$/;
 const SELF_REGISTER_ROLES = new Set(["operations", "field"]);
-const ALLOWED_DEPARTMENTS = new Set([
-  "城市运行管理中心",
-  "市政巡检运营组",
-  "现场执行组",
-  "城管部门",
-  "市政设施部门",
-  "排水防涝部门",
-  "交通设施部门",
-  "市容环卫部门",
-  "社区 / 园区管理单位",
-]);
 
 function validatePassword(password) {
   return typeof password === "string" && PASSWORD_PATTERN.test(password);
@@ -68,6 +66,14 @@ function validatePassword(password) {
 
 function validateUsername(username) {
   return typeof username === "string" && USERNAME_PATTERN.test(username);
+}
+
+function departmentExists(name) {
+  return Boolean(
+    db
+      .prepare("SELECT 1 FROM departments WHERE name = ? AND status = 'active'")
+      .get(String(name || "")),
+  );
 }
 
 async function hashPassword(password, salt = randomBytes(16).toString("hex")) {
@@ -100,14 +106,61 @@ function publicUser(user) {
   };
 }
 
-async function persistUsers(users) {
-  await writeFile(usersFile, `${JSON.stringify(users, null, 2)}\n`, "utf8");
+function mapDatabaseUser(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    username: row.username,
+    name: row.name,
+    department: row.department,
+    role: row.role,
+    passwordHash: row.password_hash,
+    salt: row.salt,
+    status: row.status,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
 }
 
-async function loadUsers() {
-  await mkdir(dataDirectory, { recursive: true });
+function findUserById(userId) {
+  return mapDatabaseUser(db.prepare("SELECT * FROM users WHERE id = ?").get(userId));
+}
+
+function activeUserCount() {
+  return Number(
+    db.prepare("SELECT COUNT(*) AS count FROM users WHERE status = 'active'").get().count,
+  );
+}
+
+async function migrateOrSeedUsers() {
+  const existingCount = Number(db.prepare("SELECT COUNT(*) AS count FROM users").get().count);
+  if (existingCount > 0) return;
+
   if (existsSync(usersFile)) {
-    return JSON.parse(await readFile(usersFile, "utf8"));
+    const legacyUsers = JSON.parse(await readFile(usersFile, "utf8"));
+    const insert = db.prepare(`
+      INSERT OR IGNORE INTO users (
+        id, username, name, department, role, password_hash, salt, status,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const user of legacyUsers) {
+      insert.run(
+        user.id,
+        user.username,
+        user.name,
+        user.department,
+        user.role,
+        user.passwordHash,
+        user.salt,
+        user.status || "active",
+        user.createdAt || new Date().toISOString(),
+        user.updatedAt || new Date().toISOString(),
+      );
+    }
+    if (Number(db.prepare("SELECT COUNT(*) AS count FROM users").get().count) > 0) {
+      return;
+    }
   }
 
   const seedDefinitions = [
@@ -135,28 +188,29 @@ async function loadUsers() {
   ];
 
   const now = new Date().toISOString();
-  const users = [];
+  const insert = db.prepare(`
+    INSERT INTO users (
+      id, username, name, department, role, password_hash, salt, status,
+      created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
+  `);
   for (const definition of seedDefinitions) {
     const password = await hashPassword(definition.password);
-    users.push({
-      id: randomUUID(),
-      username: definition.username,
-      name: definition.name,
-      department: definition.department,
-      role: definition.role,
-      passwordHash: password.hash,
-      salt: password.salt,
-      status: "active",
-      createdAt: now,
-      updatedAt: now,
-    });
+    insert.run(
+      randomUUID(),
+      definition.username,
+      definition.name,
+      definition.department,
+      definition.role,
+      password.hash,
+      password.salt,
+      now,
+      now,
+    );
   }
-
-  await persistUsers(users);
-  return users;
 }
 
-let users = await loadUsers();
+await migrateOrSeedUsers();
 
 function sendJson(response, statusCode, payload, extraHeaders = {}) {
   response.writeHead(statusCode, {
@@ -176,7 +230,7 @@ function failure(response, error) {
   const statusCode = error.statusCode || 500;
   sendJson(response, statusCode, {
     code: error.code || "INTERNAL_ERROR",
-    message: statusCode >= 500 ? "服务暂时不可用" : error.message,
+    message: statusCode === 500 ? "服务暂时不可用" : error.message,
   });
 }
 
@@ -216,11 +270,13 @@ function parseCookies(request) {
 }
 
 function createSession(user) {
+  db.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(Date.now());
   const sessionId = randomBytes(32).toString("hex");
-  sessions.set(sessionId, {
-    userId: user.id,
-    expiresAt: Date.now() + SESSION_TTL_MS,
-  });
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO sessions (id, user_id, expires_at, created_at, last_seen_at)
+    VALUES (?, ?, ?, ?, ?)
+  `).run(sessionId, user.id, Date.now() + SESSION_TTL_MS, now, now);
   return sessionId;
 }
 
@@ -237,14 +293,20 @@ function expiredSessionCookie() {
 function getCurrentUser(request) {
   const sessionId = parseCookies(request).kxza_session;
   if (!sessionId) return null;
-  const session = sessions.get(sessionId);
+  const session = db
+    .prepare("SELECT id, user_id, expires_at FROM sessions WHERE id = ?")
+    .get(sessionId);
   if (!session) return null;
-  if (session.expiresAt <= Date.now()) {
-    sessions.delete(sessionId);
+  if (Number(session.expires_at) <= Date.now()) {
+    db.prepare("DELETE FROM sessions WHERE id = ?").run(sessionId);
     return null;
   }
-  const user = users.find((item) => item.id === session.userId && item.status === "active");
-  return user ? { user, sessionId } : null;
+  const user = findUserById(session.user_id);
+  db.prepare("UPDATE sessions SET last_seen_at = ? WHERE id = ?").run(
+    new Date().toISOString(),
+    sessionId,
+  );
+  return user?.status === "active" ? { user, sessionId } : null;
 }
 
 function requireCurrentUser(request) {
@@ -320,8 +382,54 @@ function verifyCaptcha(captchaId, captchaCode) {
   }
 }
 
+function loginAttemptKey(request, username) {
+  const ip =
+    String(request.headers["x-forwarded-for"] || request.socket?.remoteAddress || "")
+      .split(",")[0]
+      .trim() || "local";
+  return `${ip}:${String(username || "").toLowerCase()}`;
+}
+
+function assertLoginAllowed(request, username) {
+  const key = loginAttemptKey(request, username);
+  const record = loginFailures.get(key);
+  if (!record) return;
+  if (record.resetAt <= Date.now()) {
+    loginFailures.delete(key);
+    return;
+  }
+  if (record.count >= LOGIN_FAILURE_LIMIT) {
+    throw new HttpError(
+      429,
+      "登录失败次数过多，请 5 分钟后重试",
+      "LOGIN_RATE_LIMITED",
+    );
+  }
+}
+
+function recordLoginFailure(request, username) {
+  const key = loginAttemptKey(request, username);
+  const existing = loginFailures.get(key);
+  if (!existing || existing.resetAt <= Date.now()) {
+    loginFailures.set(key, {
+      count: 1,
+      resetAt: Date.now() + LOGIN_FAILURE_WINDOW_MS,
+    });
+    return;
+  }
+  existing.count += 1;
+}
+
+function clearLoginFailures(request, username) {
+  loginFailures.delete(loginAttemptKey(request, username));
+}
+
 function findUserByUsername(username) {
-  return users.find((item) => item.username.toLowerCase() === String(username).toLowerCase());
+  return mapDatabaseUser(
+    db
+      .prepare("SELECT * FROM users WHERE username = ? COLLATE NOCASE")
+      .get(String(username || "")),
+  );
 }
 
 async function handleApi(request, response) {
@@ -331,9 +439,13 @@ async function handleApi(request, response) {
   if (method === "GET" && url.pathname === "/api/health") {
     success(response, {
       status: "ok",
-      mode: "local-auth",
+      mode: "sqlite-database",
       time: new Date().toISOString(),
-      users: users.filter((item) => item.status === "active").length,
+      users: activeUserCount(),
+      databaseFile: DATABASE_FILE,
+      aircraftIntegration: "pending",
+      mapIntegration: "pending",
+      aiIntegration: "training",
     });
     return;
   }
@@ -345,15 +457,19 @@ async function handleApi(request, response) {
 
   if (method === "POST" && url.pathname === "/api/auth/login") {
     const body = await readJsonBody(request);
+    assertLoginAllowed(request, body.username);
     verifyCaptcha(body.captchaId, body.captchaCode);
     if (!body.username || !body.password) {
       throw new HttpError(400, "请输入账号和密码", "LOGIN_FIELDS_REQUIRED");
     }
     const user = findUserByUsername(body.username);
     if (!user || user.role !== body.role || !(await verifyPassword(body.password, user))) {
+      recordLoginFailure(request, body.username);
       throw new HttpError(401, "账号、密码或身份不匹配", "INVALID_CREDENTIALS");
     }
+    clearLoginFailures(request, body.username);
     const sessionId = createSession(user);
+    writeAudit(request, { user }, "auth.login", "session", sessionId);
     success(response, { user: publicUser(user) }, 200, {
       "Set-Cookie": sessionCookie(sessionId),
     });
@@ -392,7 +508,7 @@ async function handleApi(request, response) {
     if (name.length < 2 || name.length > 30) {
       throw new HttpError(400, "姓名长度应为 2-30 个字符", "INVALID_NAME");
     }
-    if (!ALLOWED_DEPARTMENTS.has(department)) {
+    if (!departmentExists(department)) {
       throw new HttpError(400, "请选择有效的所属部门", "INVALID_DEPARTMENT");
     }
 
@@ -410,9 +526,24 @@ async function handleApi(request, response) {
       createdAt: now,
       updatedAt: now,
     };
-    users.push(user);
-    await persistUsers(users);
+    db.prepare(`
+      INSERT INTO users (
+        id, username, name, department, role, password_hash, salt, status,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
+    `).run(
+      user.id,
+      user.username,
+      user.name,
+      user.department,
+      user.role,
+      user.passwordHash,
+      user.salt,
+      now,
+      now,
+    );
     const sessionId = createSession(user);
+    writeAudit(request, { user }, "auth.register", "user", user.id);
     success(response, { user: publicUser(user) }, 201, {
       "Set-Cookie": sessionCookie(sessionId),
     });
@@ -421,7 +552,13 @@ async function handleApi(request, response) {
 
   if (method === "POST" && url.pathname === "/api/auth/logout") {
     const sessionId = parseCookies(request).kxza_session;
-    if (sessionId) sessions.delete(sessionId);
+    const currentUser = getCurrentUser(request);
+    if (sessionId) {
+      db.prepare("DELETE FROM sessions WHERE id = ?").run(sessionId);
+    }
+    if (currentUser) {
+      writeAudit(request, currentUser, "auth.logout", "session", sessionId);
+    }
     success(response, null, 200, { "Set-Cookie": expiredSessionCookie() });
     return;
   }
@@ -446,19 +583,25 @@ async function handleApi(request, response) {
     if (name.length < 2 || name.length > 30) {
       throw new HttpError(400, "姓名长度应为 2-30 个字符", "INVALID_NAME");
     }
-    if (!ALLOWED_DEPARTMENTS.has(department)) {
+    if (!departmentExists(department)) {
       throw new HttpError(400, "请选择有效的所属部门", "INVALID_DEPARTMENT");
     }
     user.name = name;
     user.department = department;
     user.updatedAt = new Date().toISOString();
-    await persistUsers(users);
+    db.prepare(`
+      UPDATE users SET name = ?, department = ?, updated_at = ? WHERE id = ?
+    `).run(name, department, user.updatedAt, user.id);
+    writeAudit(request, { user }, "account.profile.update", "user", user.id, {
+      name,
+      department,
+    });
     success(response, publicUser(user));
     return;
   }
 
   if (method === "PUT" && url.pathname === "/api/account/password") {
-    const { user } = requireCurrentUser(request);
+    const { user, sessionId } = requireCurrentUser(request);
     const body = await readJsonBody(request);
     if (!(await verifyPassword(body.currentPassword, user))) {
       throw new HttpError(400, "当前密码不正确", "CURRENT_PASSWORD_INVALID");
@@ -474,10 +617,28 @@ async function handleApi(request, response) {
     user.passwordHash = password.hash;
     user.salt = password.salt;
     user.updatedAt = new Date().toISOString();
-    await persistUsers(users);
+    db.prepare(`
+      UPDATE users SET password_hash = ?, salt = ?, updated_at = ? WHERE id = ?
+    `).run(password.hash, password.salt, user.updatedAt, user.id);
+    db.prepare("DELETE FROM sessions WHERE user_id = ? AND id <> ?").run(
+      user.id,
+      sessionId,
+    );
+    writeAudit(request, { user }, "account.password.update", "user", user.id);
     success(response, { success: true });
     return;
   }
+
+  const businessHandled = await handleBusinessApi({
+    request,
+    response,
+    url,
+    method,
+    currentUser: getCurrentUser(request),
+    success,
+    readJsonBody,
+  });
+  if (businessHandled) return;
 
   throw new HttpError(
     501,
@@ -543,10 +704,12 @@ const server = createServer(async (request, response) => {
 
 server.listen(port, host, () => {
   console.log("");
-  console.log("空巡城安前端与本地认证服务已启动");
+  console.log("空巡城安前端与后端服务已启动");
   console.log(`访问地址：http://${host}:${port}`);
-  console.log("认证模式：D 盘本地用户库 + HttpOnly Cookie Session");
-  console.log("业务数据模式：前端 Mock");
+  console.log(`数据库：${DATABASE_FILE}`);
+  console.log("认证模式：SQLite 用户库 + HttpOnly Cookie Session");
+  console.log("业务数据模式：SQLite 正式接口");
+  console.log("待接入：真实地图、飞机遥测与 YOLO 模型");
   console.log("按 Ctrl+C 停止服务");
   console.log("");
 });
