@@ -30,6 +30,11 @@ export const API_ENDPOINTS = {
   departments: "/api/departments",
   devices: "/api/devices",
   notifications: "/api/notifications",
+  evidence: "/api/evidence",
+  createWorkOrder: "/api/work-orders",
+  systemBackup: "/api/system/backup",
+  exportLeaderDaily: "/api/exports/leader-daily.csv",
+  exportSorties: "/api/exports/sorties.csv",
 };
 
 const USE_DOMAIN_MOCK = false;
@@ -65,6 +70,23 @@ async function request(path, options = {}) {
   }
 
   return payload.data ?? null;
+}
+
+async function download(path) {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    credentials: "include",
+    headers: { Accept: "text/csv,application/octet-stream" },
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    throw new Error(payload.message || `下载失败：${response.status}`);
+  }
+  const disposition = response.headers.get("content-disposition") || "";
+  const encodedName = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];
+  return {
+    blob: await response.blob(),
+    fileName: encodedName ? decodeURIComponent(encodedName) : "空巡城安导出文件",
+  };
 }
 
 export const api = {
@@ -150,6 +172,10 @@ export const api = {
     return request(API_ENDPOINTS.tasks);
   },
 
+  async getTask(taskId) {
+    return request(`${API_ENDPOINTS.tasks}/${encodeURIComponent(taskId)}`);
+  },
+
   async createTask(payload) {
     return request(API_ENDPOINTS.tasks, {
       method: "POST",
@@ -177,6 +203,24 @@ export const api = {
 
   async getWorkOrders() {
     return request(API_ENDPOINTS.workOrders);
+  },
+
+  async createWorkOrder(payload) {
+    return request(API_ENDPOINTS.createWorkOrder, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getWorkOrder(workOrderId) {
+    return request(`${API_ENDPOINTS.workOrders}/${encodeURIComponent(workOrderId)}`);
+  },
+
+  async getEvidence({ workOrderId = "", eventId = "" } = {}) {
+    const query = new URLSearchParams();
+    if (workOrderId) query.set("workOrderId", workOrderId);
+    if (eventId) query.set("eventId", eventId);
+    return request(`${API_ENDPOINTS.evidence}?${query.toString()}`);
   },
 
   async getFieldTasks() {
@@ -320,6 +364,25 @@ export const api = {
         body: "{}",
       },
     );
+  },
+
+  async getAuditLogs(limit = 100) {
+    return request(`${API_ENDPOINTS.auditLogs}?limit=${encodeURIComponent(limit)}`);
+  },
+
+  async createBackup() {
+    return request(API_ENDPOINTS.systemBackup, {
+      method: "POST",
+      body: "{}",
+    });
+  },
+
+  async exportLeaderDaily() {
+    return download(API_ENDPOINTS.exportLeaderDaily);
+  },
+
+  async exportSorties() {
+    return download(API_ENDPOINTS.exportSorties);
   },
 
   getPriorityMeta(code) {

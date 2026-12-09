@@ -126,6 +126,12 @@ try {
   const leaderDashboard = await request("/api/leader/dashboard");
   assert.ok(leaderDashboard.stats.length === 4);
   assert.ok(leaderDashboard.risks.length >= 5);
+  const leaderExport = await fetch(`${baseUrl}/api/exports/leader-daily.csv`, {
+    headers: { Cookie: cookie },
+  });
+  assert.equal(leaderExport.status, 200);
+  assert.match(leaderExport.headers.get("content-type") || "", /text\/csv/);
+  assert.match(await leaderExport.text(), /治理|巡检任务|处置工单/);
   const auditLogs = await request("/api/audit-logs?limit=20");
   assert.ok(Array.isArray(auditLogs));
 
@@ -159,6 +165,24 @@ try {
     }),
   });
   assert.equal(task.title, "后端联调测试任务");
+  const taskDetail = await request(`/api/tasks/${encodeURIComponent(task.id)}`);
+  assert.equal(taskDetail.id, task.id);
+
+  const workOrder = await request("/api/work-orders", {
+    method: "POST",
+    body: JSON.stringify({
+      eventId: "EVT-1207-012",
+      title: "后端联调测试整改工单",
+      priority: "S2",
+      department: "市容环卫部门",
+      owner: "测试整改员",
+      status: "待接单",
+      column: "todo",
+      deadline: "24 小时内",
+      deadlineTone: "safe",
+    }),
+  });
+  assert.equal(workOrder.status, "待接单");
 
   const mapForm = new FormData();
   mapForm.append(
@@ -232,6 +256,16 @@ try {
   await login("field", "field01", "Field01");
   const fieldTasks = await request("/api/field/my-tasks");
   assert.ok(fieldTasks.some((item) => item.id === task.id));
+  const fieldNotifications = await request("/api/notifications");
+  assert.ok(
+    fieldNotifications.some((item) => item.type === "work_order_created"),
+    "New work order should notify field execution.",
+  );
+  const sortieExport = await fetch(`${baseUrl}/api/exports/sorties.csv`, {
+    headers: { Cookie: cookie },
+  });
+  assert.equal(sortieExport.status, 200);
+  assert.match(await sortieExport.text(), /架次编号|执行时间/);
 
   const route = await request("/api/route-plans", {
     method: "POST",
@@ -305,6 +339,8 @@ try {
   });
   assert.equal(downloadedEvidence.status, 200);
   assert.equal(await downloadedEvidence.text(), "backend smoke evidence");
+  const evidenceList = await request("/api/evidence?workOrderId=WO-1207-004");
+  assert.ok(evidenceList.some((item) => item.id === uploaded.fileId));
 
   const rectification = await request("/api/work-orders/WO-1207-004/rectification", {
     method: "POST",
@@ -342,6 +378,12 @@ try {
   assert.equal(closedOrder.column, "closed");
   const finalAuditLogs = await request("/api/audit-logs?limit=100");
   assert.ok(finalAuditLogs.length >= 5);
+  const backup = await request("/api/system/backup", {
+    method: "POST",
+    body: "{}",
+  });
+  assert.match(backup.fileName, /^kxza-backup-.*\.db$/);
+  assert.ok(backup.size > 0);
 
   await stopServer(server);
   const restartedServer = startServer();

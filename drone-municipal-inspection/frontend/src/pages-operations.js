@@ -436,7 +436,7 @@ function opsWorkorders() {
               ${items
                 .map(
                   (order) => `
-                    <article class="kanban-card">
+                    <article class="kanban-card" data-action="view-workorder" data-id="${escapeHtml(order.id)}" tabindex="0" role="button" aria-label="查看工单 ${escapeHtml(order.id)}">
                       <div class="event-side-top">
                         ${priorityBadge(order.priority)}
                         ${slaText(order.deadline, order.deadlineTone)}

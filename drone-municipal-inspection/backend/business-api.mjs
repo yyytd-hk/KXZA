@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import {
+  BACKUP_DIRECTORY,
   EVIDENCE_DIRECTORY,
   MAP_LAYER_DIRECTORY,
   db,
@@ -379,6 +380,8 @@ function mapWorkOrder(row) {
 }
 
 function mapApproval(row) {
+  const workOrderId =
+    String(row.description || "").match(/WO-[A-Z0-9-]+/i)?.[0]?.toUpperCase() || null;
   return {
     id: row.id,
     title: row.title,
@@ -391,6 +394,7 @@ function mapApproval(row) {
     decisionComment: row.decision_comment,
     decidedBy: row.decided_by,
     decidedAt: row.decided_at,
+    workOrderId,
   };
 }
 
@@ -2237,6 +2241,174 @@ function handleNotificationRoutes({ method, url, response, success, currentUser 
   return false;
 }
 
+function mapEvidenceFile(row) {
+  return {
+    id: row.id,
+    workOrderId: row.work_order_id,
+    eventId: row.event_id,
+    fileName: row.file_name,
+    mimeType: row.mime_type,
+    size: row.size,
+    sha256: row.sha256,
+    capturedAt: row.captured_at,
+    longitude: row.longitude,
+    latitude: row.latitude,
+    captureSource: row.capture_source,
+    uploadedBy: row.uploaded_by,
+    metadata: parseJson(row.metadata_json, {}),
+    createdAt: row.created_at,
+    url: `/api/files/evidence/${row.id}`,
+  };
+}
+
+function handleEvidenceListRoute({ method, url, response, success, currentUser }) {
+  if (method !== "GET" || url.pathname !== "/api/evidence") return false;
+  const user = requireRoles(currentUser, ["leader", "operations", "field"]);
+  const workOrderId = url.searchParams.get("workOrderId");
+  const eventId = url.searchParams.get("eventId");
+  const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") || 50)));
+  const clauses = [];
+  const parameters = [];
+  if (workOrderId) {
+    clauses.push("work_order_id = ?");
+    parameters.push(workOrderId);
+  }
+  if (eventId) {
+    clauses.push("event_id = ?");
+    parameters.push(eventId);
+  }
+  if (user.role === "field") {
+    clauses.push("uploaded_by = ?");
+    parameters.push(user.id);
+  }
+  const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+  const rows = db
+    .prepare(`SELECT * FROM evidence_files ${where} ORDER BY created_at DESC LIMIT ?`)
+    .all(...parameters, limit);
+  success(response, rows.map(mapEvidenceFile));
+  return true;
+}
+
+function csvCell(value) {
+  const text = String(value ?? "");
+  return `"${text.replaceAll('"', '""')}"`;
+}
+
+function sendCsv(response, fileName, rows) {
+  const csv = `\uFEFF${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}\r\n`;
+  response.writeHead(200, {
+    "Content-Type": "text/csv; charset=utf-8",
+    "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+    "Content-Length": String(Buffer.byteLength(csv)),
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+  });
+  response.end(csv);
+}
+
+function handleExportRoutes({ method, url, request, response, currentUser }) {
+  if (method !== "GET") return false;
+
+  if (url.pathname === "/api/exports/leader-daily.csv") {
+    requireRoles(currentUser, ["leader"]);
+    const rows = [
+      ["记录类型", "编号", "标题", "风险等级", "状态", "责任方", "期限", "时间"],
+      ...db
+        .prepare("SELECT * FROM tasks ORDER BY priority, updated_at DESC")
+        .all()
+        .map((row) => [
+          "巡检任务",
+          row.id,
+          row.title,
+          row.priority,
+          row.status,
+          row.owner,
+          row.deadline,
+          row.updated_at,
+        ]),
+      ...db
+        .prepare("SELECT * FROM work_orders ORDER BY priority, updated_at DESC")
+        .all()
+        .map((row) => [
+          "处置工单",
+          row.id,
+          row.title,
+          row.priority,
+          row.status,
+          row.department,
+          row.deadline,
+          row.updated_at,
+        ]),
+      ...db
+        .prepare("SELECT * FROM risks ORDER BY priority, updated_at DESC")
+        .all()
+        .map((row) => [
+          "风险事项",
+          row.id,
+          row.title,
+          row.priority,
+          row.status,
+          row.department,
+          row.deadline,
+          row.updated_at,
+        ]),
+    ];
+    writeAudit(request, currentUser, "export.leader_daily", "report", null);
+    sendCsv(response, `空巡城安_治理日报_${new Date().toISOString().slice(0, 10)}.csv`, rows);
+    return true;
+  }
+
+  if (url.pathname === "/api/exports/sorties.csv") {
+    requireRoles(currentUser, ["leader", "operations", "field"]);
+    const rows = [
+      ["架次编号", "任务", "执行时间", "航线版本", "飞手", "结果", "完成照片", "计划照片", "时长（秒）"],
+      ...db
+        .prepare("SELECT * FROM sorties ORDER BY flight_date DESC")
+        .all()
+        .map((row) => [
+          row.id,
+          row.task_title,
+          row.flight_date,
+          row.route_version,
+          row.pilot,
+          row.result,
+          row.photos_completed,
+          row.photos_planned,
+          row.duration_seconds,
+        ]),
+    ];
+    writeAudit(request, currentUser, "export.sorties", "report", null);
+    sendCsv(response, `空巡城安_执行记录_${new Date().toISOString().slice(0, 10)}.csv`, rows);
+    return true;
+  }
+  return false;
+}
+
+async function handleBackupRoute({ method, url, request, response, success, currentUser }) {
+  if (method !== "POST" || url.pathname !== "/api/system/backup") return false;
+  requireRoles(currentUser, ["leader"]);
+  await mkdir(BACKUP_DIRECTORY, { recursive: true });
+  const timestamp = new Date().toISOString().replaceAll(":", "-").replace(/\.\d{3}Z$/, "Z");
+  const fileName = `kxza-backup-${timestamp}.db`;
+  const targetPath = join(BACKUP_DIRECTORY, fileName);
+  db.exec("PRAGMA wal_checkpoint(FULL)");
+  db.exec(`VACUUM INTO '${targetPath.replaceAll("'", "''")}'`);
+  writeAudit(request, currentUser, "system.backup", "database", fileName, {
+    fileName,
+  });
+  success(
+    response,
+    {
+      fileName,
+      path: targetPath,
+      size: statSync(targetPath).size,
+      createdAt: nowIso(),
+    },
+    201,
+  );
+  return true;
+}
+
 function handlePlatformMetadataRoutes({ method, url, response, success, currentUser }) {
   if (method === "GET" && url.pathname === "/api/departments") {
     requireUser(currentUser);
@@ -2296,6 +2468,24 @@ export async function handleBusinessApi({
   success,
   readJsonBody,
 }) {
+  if (await handleEvidenceListRoute({ method, url, response, success, currentUser })) {
+    return true;
+  }
+  if (await handleExportRoutes({ method, url, request, response, currentUser })) {
+    return true;
+  }
+  if (
+    await handleBackupRoute({
+      method,
+      url,
+      request,
+      response,
+      success,
+      currentUser,
+    })
+  ) {
+    return true;
+  }
   if (method === "GET" && url.pathname.startsWith("/api/files/evidence/")) {
     return handleEvidenceDownload({ url, response, currentUser });
   }

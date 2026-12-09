@@ -47,6 +47,7 @@ let captchaId = "";
 let pendingMapFile = null;
 let pendingMapPreview = null;
 let activeRoutePlanId = null;
+let unreadNotifications = 0;
 
 function loadSession() {
   try {
@@ -427,12 +428,18 @@ function renderAppShell(pageId) {
               <span class="legend-item s2"><i class="legend-dot"></i>S2 计划</span>
               <span class="legend-item s3"><i class="legend-dot"></i>S3 常态</span>
             </div>
+            <button class="notification-trigger" type="button" data-action="open-notifications">
+              <span>通</span>
+              <b id="notification-count" class="${unreadNotifications ? "" : "hidden"}">${unreadNotifications}</b>
+              通知
+            </button>
             <div class="user-menu">
               <button class="user-trigger" type="button" data-action="toggle-user-menu">
                 <span class="avatar">${escapeHtml(session.user.name.slice(0, 1))}</span>
                 <span class="user-copy"><strong>${escapeHtml(session.user.name)}</strong><span>${escapeHtml(session.user.department)}</span></span>
               </button>
               <div class="user-dropdown hidden" id="user-dropdown">
+                ${role === "leader" ? '<button class="dropdown-item" data-action="open-audit-logs">审计日志</button>' : ""}
                 <button class="dropdown-item" data-action="edit-profile">个人资料</button>
                 <button class="dropdown-item" data-action="change-password">修改密码</button>
                 <button class="dropdown-item danger" data-action="logout">退出登录</button>
@@ -461,9 +468,10 @@ function replaceArray(target, nextItems) {
 
 async function hydrateDomainData(role) {
   if (role === "leader") {
-    const [dashboard, approvals] = await Promise.all([
+    const [dashboard, approvals, unread] = await Promise.all([
       api.getLeaderDashboard(),
       api.getApprovals(),
+      api.getNotifications("unread"),
     ]);
     replaceArray(LEADER_STATS, dashboard.stats);
     replaceArray(RISKS, dashboard.risks);
@@ -471,14 +479,16 @@ async function hydrateDomainData(role) {
     if (dashboard.performance) {
       Object.assign(PERFORMANCE, dashboard.performance);
     }
+    unreadNotifications = unread.length;
     return;
   }
 
   if (role === "operations") {
-    const [dashboard, rois, layers] = await Promise.all([
+    const [dashboard, rois, layers, unread] = await Promise.all([
       api.getOperationsDashboard(),
       api.getRois(),
       api.getMapLayers(),
+      api.getNotifications("unread"),
     ]);
     replaceArray(OPS_STATS, dashboard.stats);
     replaceArray(TASKS, dashboard.tasks);
@@ -486,15 +496,18 @@ async function hydrateDomainData(role) {
     replaceArray(WORK_ORDERS, dashboard.workOrders);
     replaceArray(ROI_ITEMS, rois);
     replaceMapLayers(layers);
+    unreadNotifications = unread.length;
     return;
   }
 
-  const [tasks, records] = await Promise.all([
+  const [tasks, records, unread] = await Promise.all([
     api.getFieldTasks(),
     api.getFlightRecords(),
+    api.getNotifications("unread"),
   ]);
   replaceArray(FLIGHT_TASKS, tasks);
   replaceArray(FLIGHT_RECORDS, records);
+  unreadNotifications = unread.length;
 }
 
 async function render() {
@@ -631,12 +644,314 @@ function openProfileModal() {
   );
 }
 
-function openRiskModal(id) {
+function formatDateTime(value) {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString("zh-CN");
+}
+
+function formatBytes(value) {
+  const bytes = Number(value || 0);
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
+}
+
+function saveDownloadedBlob({ blob, fileName }) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+function evidenceCollectionMarkup(items, emptyText = "尚无已上传证据") {
+  if (!items.length) {
+    return `<div class="evidence-empty">${escapeHtml(emptyText)}</div>`;
+  }
+  return `
+    <div class="evidence-file-grid">
+      ${items
+        .map((item) => {
+          const media = item.mimeType.startsWith("image/")
+            ? `<img src="${escapeHtml(item.url)}" alt="${escapeHtml(item.fileName)}" />`
+            : item.mimeType.startsWith("video/")
+              ? `<video src="${escapeHtml(item.url)}" controls preload="metadata"></video>`
+              : `<div class="evidence-file-generic">${escapeHtml(item.fileName.split(".").pop()?.toUpperCase() || "FILE")}</div>`;
+          return `
+            <article class="evidence-file-card">
+              <div class="evidence-file-media">${media}</div>
+              <div class="evidence-file-copy">
+                <strong>${escapeHtml(item.fileName)}</strong>
+                <span>${escapeHtml(item.captureSource || "APP_CAMERA")} · ${formatBytes(item.size)}</span>
+                <span>拍摄：${escapeHtml(formatDateTime(item.capturedAt))}</span>
+                <a href="${escapeHtml(item.url)}" target="_blank" rel="noreferrer">打开原始文件</a>
+              </div>
+            </article>
+          `;
+        })
+        .join("")}
+    </div>
+  `;
+}
+
+async function openTaskDetailModal(taskId) {
+  const task = await api.getTask(taskId);
+  openModal(
+    `
+      <div class="modal-head">
+        <h3>巡检任务详情</h3>
+        <button class="icon-btn" type="button" data-modal-close>×</button>
+      </div>
+      <div class="modal-body">
+        <div class="leader-detail-heading">
+          <div class="event-side-top">
+            ${priorityBadge(task.priority, true)}
+            ${statusPill(task.status, task.statusTone)}
+          </div>
+          <h3>${escapeHtml(task.title)}</h3>
+          <p>${escapeHtml(task.id)} · ${escapeHtml(task.region)}</p>
+        </div>
+        <div class="detail-list">
+          <div class="detail-row"><span>任务类型</span><b>${escapeHtml(task.type)}</b></div>
+          <div class="detail-row"><span>触发来源</span><b>${escapeHtml(task.source)}</b></div>
+          <div class="detail-row"><span>ROI 数量</span><b>${task.rois} 个</b></div>
+          <div class="detail-row"><span>负责人</span><b>${escapeHtml(task.owner)}</b></div>
+          <div class="detail-row"><span>截止时间</span><b>${escapeHtml(task.deadline)}</b></div>
+          <div class="detail-row"><span>拍摄要求</span><b>${escapeHtml(task.requirement)}</b></div>
+          <div class="detail-row"><span>创建时间</span><b>${escapeHtml(formatDateTime(task.createdAt))}</b></div>
+          <div class="detail-row"><span>最后更新</span><b>${escapeHtml(formatDateTime(task.updatedAt))}</b></div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="ghost-btn" type="button" data-modal-close>关闭</button>
+      </div>
+    `,
+    { width: "760px", modalClass: "leader-detail-modal" },
+  );
+}
+
+function openWorkOrderCreateModal() {
+  openModal(
+    `
+      <div class="modal-head">
+        <h3>新建整改派单</h3>
+        <button class="icon-btn" type="button" data-modal-close>×</button>
+      </div>
+      <form id="work-order-form">
+        <div class="modal-body">
+          <div class="form-grid">
+            <label>关联事件
+              <select name="eventId">
+                <option value="">不关联已有事件</option>
+                ${EVENTS.map(
+                  (item) =>
+                    `<option value="${escapeHtml(item.id)}">${escapeHtml(item.id)} · ${escapeHtml(item.title)}</option>`,
+                ).join("")}
+              </select>
+            </label>
+            <label>工单名称<input name="title" required placeholder="例如：清理消防通道临时设施" /></label>
+            <div class="form-grid two">
+              <label>风险等级
+                <select name="priority">
+                  <option value="S0">S0 高风险紧急</option>
+                  <option value="S1">S1 较高优先级</option>
+                  <option value="S2">S2 计划性维护</option>
+                  <option value="S3">S3 常态化治理</option>
+                </select>
+              </label>
+              <label>责任部门
+                <select name="department">
+                  ${DEPARTMENT_OPTIONS.map(
+                    (name) =>
+                      `<option ${name === "市政设施部门" ? "selected" : ""}>${escapeHtml(name)}</option>`,
+                  ).join("")}
+                </select>
+              </label>
+            </div>
+            <div class="form-grid two">
+              <label>负责人<input name="owner" placeholder="例如：李队员" required /></label>
+              <label>处置时限<input name="deadline" placeholder="例如：今日 16:00 前" required /></label>
+            </div>
+            <label>补充说明<textarea name="note" placeholder="填写处置要求、现场注意事项或验收要求"></textarea></label>
+            <div class="page-note">派单后进入“待接单”，整改证据仍需通过 App 现场拍摄并提交业务运营验收。</div>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button class="ghost-btn" type="button" data-modal-close>取消</button>
+          <button class="primary-btn" type="submit">创建并派发</button>
+        </div>
+      </form>
+    `,
+    {
+      width: "680px",
+      onMount(root, close) {
+        root.querySelector("#work-order-form").addEventListener("submit", async (event) => {
+          event.preventDefault();
+          const form = event.currentTarget;
+          await api.createWorkOrder({
+            eventId: form.elements.eventId.value || null,
+            title: form.elements.title.value.trim(),
+            priority: form.elements.priority.value,
+            department: form.elements.department.value,
+            owner: form.elements.owner.value.trim(),
+            status: "待接单",
+            column: "todo",
+            deadline: form.elements.deadline.value.trim(),
+            deadlineTone: form.elements.priority.value === "S0" ? "danger" : "warning",
+            note: form.elements.note.value.trim(),
+          });
+          close();
+          toast("整改工单已创建并派发", "success");
+          await render();
+        });
+      },
+    },
+  );
+}
+
+async function openWorkOrderDetailModal(workOrderId) {
+  const [workOrder, evidence] = await Promise.all([
+    api.getWorkOrder(workOrderId),
+    api.getEvidence({ workOrderId }),
+  ]);
+  openModal(
+    `
+      <div class="modal-head">
+        <h3>工单详情与证据</h3>
+        <button class="icon-btn" type="button" data-modal-close>×</button>
+      </div>
+      <div class="modal-body">
+        <div class="leader-detail-heading">
+          <div class="event-side-top">
+            ${priorityBadge(workOrder.priority, true)}
+            ${statusPill(workOrder.status, "blue")}
+          </div>
+          <h3>${escapeHtml(workOrder.title)}</h3>
+          <p>${escapeHtml(workOrder.id)} · ${escapeHtml(workOrder.department)} · ${escapeHtml(workOrder.owner)}</p>
+        </div>
+        <div class="detail-list">
+          <div class="detail-row"><span>处置期限</span><b>${escapeHtml(workOrder.deadline)}</b></div>
+          <div class="detail-row"><span>整改说明</span><b>${escapeHtml(workOrder.note || "尚未提交")}</b></div>
+          <div class="detail-row"><span>验收决定</span><b>${escapeHtml(workOrder.reviewDecision || "待验收")}</b></div>
+          <div class="detail-row"><span>验收意见</span><b>${escapeHtml(workOrder.reviewComment || "—")}</b></div>
+          <div class="detail-row"><span>提交时间</span><b>${escapeHtml(formatDateTime(workOrder.submittedAt))}</b></div>
+        </div>
+        <div class="modal-subhead">整改现场证据</div>
+        ${evidenceCollectionMarkup(evidence, "该工单尚无已上传的整改照片或视频")}
+      </div>
+      <div class="modal-foot">
+        <button class="ghost-btn" type="button" data-modal-close>关闭</button>
+      </div>
+    `,
+    { width: "980px", modalClass: "leader-detail-modal" },
+  );
+}
+
+async function openNotificationsModal() {
+  const items = await api.getNotifications();
+  unreadNotifications = items.filter((item) => item.status === "unread").length;
+  openModal(
+    `
+      <div class="modal-head">
+        <h3>通知中心</h3>
+        <button class="icon-btn" type="button" data-modal-close>×</button>
+      </div>
+      <div class="modal-body notification-list">
+        ${
+          items.length
+            ? items
+                .map(
+                  (item) => `
+                    <article class="notification-item ${item.status === "unread" ? "unread" : ""}" data-notification-id="${escapeHtml(item.id)}">
+                      <div>
+                        <strong>${escapeHtml(item.title)}</strong>
+                        <p>${escapeHtml(item.message)}</p>
+                        <span>${escapeHtml(formatDateTime(item.createdAt))}</span>
+                      </div>
+                      ${
+                        item.status === "unread"
+                          ? `<button class="link-btn" data-action="read-notification" data-id="${escapeHtml(item.id)}">标为已读</button>`
+                          : statusPill("已读", "green")
+                      }
+                    </article>
+                  `,
+                )
+                .join("")
+            : '<div class="empty-state">当前没有通知</div>'
+        }
+      </div>
+      <div class="modal-foot"><button class="ghost-btn" type="button" data-modal-close>关闭</button></div>
+    `,
+    { width: "760px" },
+  );
+}
+
+async function openAuditLogsModal() {
+  const logs = await api.getAuditLogs(200);
+  openModal(
+    `
+      <div class="modal-head">
+        <h3>系统审计日志与数据库备份</h3>
+        <button class="icon-btn" type="button" data-modal-close>×</button>
+      </div>
+      <div class="modal-body">
+        <div class="audit-toolbar">
+          <div class="search-box"><span>⌕</span><input id="audit-search" placeholder="搜索人员、动作或对象编号" /></div>
+          <button class="primary-btn" data-action="create-backup">立即备份数据库</button>
+        </div>
+        <div class="audit-log-list">
+          ${
+            logs.length
+              ? logs
+                  .map(
+                    (item) => `
+                      <article class="audit-log-item" data-audit-search="${escapeHtml(
+                        `${item.userName || ""} ${item.action} ${item.resourceId || ""} ${item.role || ""}`,
+                      )}">
+                        <div>
+                          <strong>${escapeHtml(item.action)}</strong>
+                          <p>${escapeHtml(item.userName || "系统")} · ${escapeHtml(item.role || "—")} · ${escapeHtml(item.resourceType)} ${escapeHtml(item.resourceId || "")}</p>
+                        </div>
+                        <span>${escapeHtml(formatDateTime(item.createdAt))}</span>
+                      </article>
+                    `,
+                  )
+                  .join("")
+              : '<div class="empty-state">暂无审计记录</div>'
+          }
+        </div>
+      </div>
+      <div class="modal-foot"><button class="ghost-btn" type="button" data-modal-close>关闭</button></div>
+    `,
+    {
+      width: "980px",
+      modalClass: "leader-detail-modal",
+      onMount(root) {
+        root.querySelector("#audit-search")?.addEventListener("input", (event) => {
+          const keyword = event.currentTarget.value.trim().toLowerCase();
+          root.querySelectorAll(".audit-log-item").forEach((item) => {
+            item.classList.toggle(
+              "hidden",
+              keyword && !item.dataset.auditSearch.toLowerCase().includes(keyword),
+            );
+          });
+        });
+      },
+    },
+  );
+}
+
+async function openRiskModal(id) {
   const data = RISKS.find((item) => item.id === id);
   if (!data) {
     toast("未找到该风险事项", "error");
     return;
   }
+  const evidence = await api.getEvidence({ eventId: id });
   openModal(
     `
       <div class="modal-head">
@@ -653,11 +968,8 @@ function openRiskModal(id) {
           <p>${escapeHtml(data.id)} · ${escapeHtml(data.category)} · ${escapeHtml(data.region)}</p>
         </div>
         <div class="risk-detail-grid">
-          <div class="evidence-preview">
-            <span class="evidence-badge">原始航拍图 · 事件图片证明</span>
-            <div class="detect-box">
-              <span>${escapeHtml(data.category)} · 人工复核证据</span>
-            </div>
+          <div class="risk-evidence-panel">
+            ${evidenceCollectionMarkup(evidence, "该风险事项尚未上传原始航拍图片")}
             <div class="evidence-caption">图片、外部告警与识别结果共同构成事件证据链</div>
           </div>
           <div class="risk-detail-side">
@@ -687,11 +999,23 @@ function openRiskModal(id) {
   );
 }
 
-function openApprovalModal(id) {
+async function openApprovalModal(id) {
   const data = APPROVALS.find((item) => item.id === id);
   if (!data) {
     toast("未找到该审批事项", "error");
     return;
+  }
+  let workOrder = null;
+  let originalEvidence = [];
+  let rectificationEvidence = [];
+  if (data.workOrderId) {
+    workOrder = await api.getWorkOrder(data.workOrderId);
+    [originalEvidence, rectificationEvidence] = await Promise.all([
+      workOrder.eventId
+        ? api.getEvidence({ eventId: workOrder.eventId })
+        : Promise.resolve([]),
+      api.getEvidence({ workOrderId: data.workOrderId }),
+    ]);
   }
 
   openModal(
@@ -707,18 +1031,22 @@ function openApprovalModal(id) {
             ${statusPill(data.type, "blue")}
           </div>
           <h3>${escapeHtml(data.title)}</h3>
-          <p>${escapeHtml(data.id)} · ${escapeHtml(data.requester)} · ${escapeHtml(data.time)}</p>
+          <p>${escapeHtml(data.id)} · ${escapeHtml(data.requester)} · ${escapeHtml(formatDateTime(data.time))}</p>
         </div>
         <div class="compare-grid approval-compare">
           <section class="compare-card">
             <div class="compare-head"><span>整改前 / 第一次采集</span><span class="status-pill status-orange">原始证据</span></div>
-            <div class="compare-image">
-              <div class="detect-box" style="left:36%;top:48%;width:26%;height:23%"><span>问题点</span></div>
-            </div>
+            <div class="approval-evidence-panel">${evidenceCollectionMarkup(
+              originalEvidence,
+              "原始航拍证据尚未上传到本系统",
+            )}</div>
           </section>
           <section class="compare-card">
             <div class="compare-head"><span>整改后 / 第二次采集</span><span class="status-pill status-green">待审批</span></div>
-            <div class="compare-image compare-image-after"></div>
+            <div class="approval-evidence-panel">${evidenceCollectionMarkup(
+              rectificationEvidence,
+              "该审批尚未关联整改证据",
+            )}</div>
           </section>
         </div>
         <div class="approval-detail-grid">
@@ -726,8 +1054,8 @@ function openApprovalModal(id) {
             <div class="detail-row"><span>审批类型</span><b>${escapeHtml(data.type)}</b></div>
             <div class="detail-row"><span>申请说明</span><b>${escapeHtml(data.desc)}</b></div>
             <div class="detail-row"><span>申请人员</span><b>${escapeHtml(data.requester)}</b></div>
-            <div class="detail-row"><span>发起时间</span><b>${escapeHtml(data.time)}</b></div>
-            <div class="detail-row"><span>关联证据</span><b>整改前后图片 2 组、事件时间线、复检记录</b></div>
+            <div class="detail-row"><span>发起时间</span><b>${escapeHtml(formatDateTime(data.time))}</b></div>
+            <div class="detail-row"><span>关联证据</span><b>${originalEvidence.length + rectificationEvidence.length} 个文件 · ${escapeHtml(data.workOrderId || "未关联工单")}</b></div>
           </div>
           <div>
             <div class="modal-subhead">审批时间线</div>
@@ -825,8 +1153,9 @@ function openTaskModal() {
   );
 }
 
-function openEventModal(eventId) {
+async function openEventModal(eventId) {
   const event = EVENTS.find((item) => item.id === eventId);
+  const evidence = await api.getEvidence({ eventId });
   openModal(
     `
       <div class="modal-head">
@@ -846,6 +1175,8 @@ function openEventModal(eventId) {
             <div class="detail-row"><span>坐标</span><b>${escapeHtml(event?.coordinates || "待定位")}</b></div>
             <div class="detail-row"><span>处理建议</span><b>人工确认后再生成工单</b></div>
           </div>
+          <div class="modal-subhead">事件原始证据</div>
+          ${evidenceCollectionMarkup(evidence, "该事件尚无已上传的原始照片或视频")}
           <div class="page-note">模型输出只代表“疑似事件”，确认、升级或驳回均需保留人工操作记录。</div>
         </div>
       </div>
@@ -855,7 +1186,7 @@ function openEventModal(eventId) {
         <button class="primary-btn" type="button" data-action="confirm-event" data-id="${escapeHtml(eventId)}">确认并派单</button>
       </div>
     `,
-    { width: "580px" },
+    { width: "820px" },
   );
 }
 
@@ -1243,8 +1574,40 @@ function bindGlobalActions() {
       return;
     }
 
-    if (action === "export-report" || action === "export-flight-record") {
-      toast("演示版已生成导出任务，正式接口将返回下载地址", "success");
+    if (action === "open-notifications") {
+      await openNotificationsModal();
+      return;
+    }
+
+    if (action === "read-notification") {
+      await api.markNotificationRead(actionButton.dataset.id);
+      unreadNotifications = Math.max(0, unreadNotifications - 1);
+      await render();
+      await openNotificationsModal();
+      return;
+    }
+
+    if (action === "open-audit-logs") {
+      document.querySelector("#user-dropdown")?.classList.add("hidden");
+      await openAuditLogsModal();
+      return;
+    }
+
+    if (action === "create-backup") {
+      const backup = await api.createBackup();
+      toast(`数据库备份已生成：${backup.path}`, "success");
+      return;
+    }
+
+    if (action === "export-report") {
+      saveDownloadedBlob(await api.exportLeaderDaily());
+      toast("治理日报 CSV 已生成并开始下载", "success");
+      return;
+    }
+
+    if (action === "export-flight-record") {
+      saveDownloadedBlob(await api.exportSorties());
+      toast("执行记录 CSV 已生成并开始下载", "success");
       return;
     }
 
@@ -1263,12 +1626,12 @@ function bindGlobalActions() {
     }
 
     if (action === "view-risk") {
-      openRiskModal(actionButton.dataset.id);
+      await openRiskModal(actionButton.dataset.id);
       return;
     }
 
     if (action === "open-approval") {
-      openApprovalModal(actionButton.dataset.id);
+      await openApprovalModal(actionButton.dataset.id);
       return;
     }
 
@@ -1300,7 +1663,7 @@ function bindGlobalActions() {
     }
 
     if (action === "view-task") {
-      toast(`任务 ${actionButton.dataset.id} 的完整详情接口已预留`, "info");
+      await openTaskDetailModal(actionButton.dataset.id);
       return;
     }
 
@@ -1317,7 +1680,7 @@ function bindGlobalActions() {
     }
 
     if (action === "open-event") {
-      openEventModal(actionButton.dataset.id);
+      await openEventModal(actionButton.dataset.id);
       return;
     }
 
@@ -1337,7 +1700,12 @@ function bindGlobalActions() {
     }
 
     if (action === "dispatch-workorder") {
-      toast("派单面板将调用 POST /api/work-orders 接口", "info");
+      openWorkOrderCreateModal();
+      return;
+    }
+
+    if (action === "view-workorder") {
+      await openWorkOrderDetailModal(actionButton.dataset.id);
       return;
     }
 

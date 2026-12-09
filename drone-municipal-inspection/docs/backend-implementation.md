@@ -116,6 +116,7 @@ POST /api/verification-tasks/{verificationId}/accept
 ```text
 POST /api/files/evidence
 GET  /api/files/evidence/{fileId}
+GET  /api/evidence?workOrderId=...&eventId=...
 GET  /api/map-layers
 POST /api/map-layers/import
 POST /api/map-layers/{layerId}/publish
@@ -164,6 +165,9 @@ GET  /api/devices
 GET  /api/recognition-jobs
 POST /api/recognition-jobs
 POST /api/recognition-jobs/{jobId}/result
+GET  /api/exports/leader-daily.csv
+GET  /api/exports/sorties.csv
+POST /api/system/backup
 ```
 
 以下能力当前只做数据接口，不执行真实硬件或模型：
@@ -171,6 +175,17 @@ POST /api/recognition-jobs/{jobId}/result
 - 飞机设备、飞控任务、实时遥测和飞行控制；
 - 真实底图、地址搜索、地图圈画和自动识别 ROI；
 - YOLO 模型推理和检测准确率判定。
+
+## 已接通的功能窗口
+
+- 任务详情窗口：展示任务来源、ROI 数量、负责人、期限和拍摄要求；
+- 新建整改派单窗口：关联事件并创建部门、负责人、优先级和期限；
+- 工单证据窗口：按工单号读取真实照片、视频及拍摄元数据；
+- 事件、风险和审批窗口：有真实文件时展示影像，没有文件时显示明确空状态；
+- 通知中心：按当前身份显示未读通知并支持标记已读；
+- 管理领导审计窗口：搜索审计记录并生成 D 盘数据库备份；
+- 治理日报与执行记录导出：下载 UTF-8 BOM CSV；
+- 数据库备份：写入 `data/backups/`，不覆盖原数据库。
 
 ## 测试
 

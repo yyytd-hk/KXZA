@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -7,6 +7,7 @@ const projectRoot = fileURLToPath(new URL("..", import.meta.url));
 const artifactDir = join(projectRoot, ".cache", "smoke");
 const profileDir = join(artifactDir, "chrome-profile");
 const testDataDir = join(artifactDir, "test-data");
+const downloadDir = join(artifactDir, "downloads");
 const chromePath =
   process.env.KXZA_CHROME ||
   "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
@@ -17,6 +18,8 @@ const baseUrl = `http://127.0.0.1:${appPort}`;
 await mkdir(artifactDir, { recursive: true });
 await rm(profileDir, { recursive: true, force: true });
 await rm(testDataDir, { recursive: true, force: true });
+await rm(downloadDir, { recursive: true, force: true });
+await mkdir(downloadDir, { recursive: true });
 
 const serverProcess = spawn(process.execPath, [join(projectRoot, "server.mjs")], {
   env: {
@@ -253,6 +256,11 @@ try {
 
   await command("Page.enable");
   await command("Runtime.enable");
+  await command("Browser.setDownloadBehavior", {
+    behavior: "allow",
+    downloadPath: downloadDir,
+    eventsEnabled: true,
+  });
   await command("Emulation.setDeviceMetricsOverride", {
     width: 1440,
     height: 1000,
@@ -422,6 +430,71 @@ try {
   }
   await screenshot("02-leader-dashboard.png");
 
+  await evaluate(`document.querySelector('[data-action="open-audit-logs"]').click()`);
+  await sleep(450);
+  const auditWindowChecks = await evaluate(`({
+    title: document.querySelector("#modal-root .modal-head h3")?.textContent || "",
+    hasSearch: Boolean(document.querySelector("#audit-search")),
+    hasBackup: Boolean(document.querySelector('[data-action="create-backup"]')),
+    logCount: document.querySelectorAll(".audit-log-item").length
+  })`);
+  if (
+    !auditWindowChecks.title.includes("审计日志") ||
+    !auditWindowChecks.hasSearch ||
+    !auditWindowChecks.hasBackup ||
+    auditWindowChecks.logCount < 1
+  ) {
+    throw new Error(`Audit window is incomplete: ${JSON.stringify(auditWindowChecks)}`);
+  }
+  await evaluate(`
+    (() => {
+      const input = document.querySelector("#audit-search");
+      input.value = "auth.login";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    })()
+  `);
+  const auditSearchMatches = await evaluate(
+    `[...document.querySelectorAll(".audit-log-item")].filter((item) => !item.classList.contains("hidden")).length`,
+  );
+  if (auditSearchMatches < 1) {
+    throw new Error("Audit search did not find auth.login records.");
+  }
+  await evaluate(`document.querySelector('[data-action="create-backup"]').click()`);
+  await sleep(500);
+  const backupToast = await evaluate(
+    `[...document.querySelectorAll(".toast")].map((item) => item.textContent).join(" ")`,
+  );
+  if (!backupToast.includes("数据库备份已生成")) {
+    throw new Error("Database backup action did not complete.");
+  }
+  await screenshot("02b-leader-audit.png");
+  await evaluate(`document.querySelector("#modal-root [data-modal-close]").click()`);
+
+  await evaluate(`document.querySelector('[data-action="open-notifications"]').click()`);
+  await sleep(350);
+  const notificationWindowChecks = await evaluate(`({
+    title: document.querySelector("#modal-root .modal-head h3")?.textContent || "",
+    hasList: Boolean(document.querySelector("#modal-root .notification-list"))
+  })`);
+  if (
+    !notificationWindowChecks.title.includes("通知中心") ||
+    !notificationWindowChecks.hasList
+  ) {
+    throw new Error(
+      `Notification window is incomplete: ${JSON.stringify(notificationWindowChecks)}`,
+    );
+  }
+  await evaluate(`document.querySelector("#modal-root [data-modal-close]").click()`);
+
+  await evaluate(`document.querySelector('[data-action="export-report"]').click()`);
+  await sleep(450);
+  const exportReportToast = await evaluate(
+    `[...document.querySelectorAll(".toast")].map((item) => item.textContent).join(" ")`,
+  );
+  if (!exportReportToast.includes("治理日报 CSV")) {
+    throw new Error("Leader report export did not complete.");
+  }
+
   await evaluate(`location.hash = "leader-risks"`);
   await sleep(350);
   const riskUiInitial = await evaluate(`({
@@ -446,10 +519,10 @@ try {
     throw new Error(`Risk search did not filter S0 records: ${JSON.stringify(riskFilteredRows)}`);
   }
   await evaluate(`document.querySelector('[data-action="view-risk"]').click()`);
-  await sleep(200);
+  await sleep(350);
   const riskModalChecks = await evaluate(`({
-    hasEvidenceImage: Boolean(document.querySelector(".leader-detail-modal .evidence-preview")),
-    hasDetectionBox: Boolean(document.querySelector(".leader-detail-modal .detect-box")),
+    hasEvidencePanel: Boolean(document.querySelector(".leader-detail-modal .risk-evidence-panel")),
+    hasEvidenceState: Boolean(document.querySelector(".leader-detail-modal .evidence-empty, .leader-detail-modal .evidence-file-grid")),
     hasTimeline: Boolean(document.querySelector(".leader-detail-modal .timeline"))
   })`);
   if (!Object.values(riskModalChecks).every(Boolean)) {
@@ -461,13 +534,13 @@ try {
   await evaluate(`location.hash = "leader-approvals"`);
   await sleep(350);
   await evaluate(`document.querySelector(".approval-card-clickable").click()`);
-  await sleep(200);
+  await sleep(350);
   const approvalModalChecks = await evaluate(`({
-    compareImages: document.querySelectorAll(".leader-detail-modal .approval-compare .compare-image").length,
+    evidencePanels: document.querySelectorAll(".leader-detail-modal .approval-evidence-panel").length,
     detailRows: document.querySelectorAll(".leader-detail-modal .detail-row").length,
     hasComment: Boolean(document.querySelector(".leader-detail-modal #approval-comment"))
   })`);
-  if (approvalModalChecks.compareImages !== 2 || approvalModalChecks.detailRows < 4 || !approvalModalChecks.hasComment) {
+  if (approvalModalChecks.evidencePanels !== 2 || approvalModalChecks.detailRows < 4 || !approvalModalChecks.hasComment) {
     throw new Error(`Approval detail modal is incomplete: ${JSON.stringify(approvalModalChecks)}`);
   }
   await screenshot("07-approval-detail.png");
@@ -644,6 +717,112 @@ try {
       ) {
         throw new Error(`Page smoke check failed: ${role}/${page}`);
       }
+      if (page === "ops-tasks") {
+        await evaluate(`document.querySelector('[data-action="view-task"]').click()`);
+        await sleep(300);
+        const taskDetailWindow = await evaluate(
+          `document.querySelector("#modal-root .modal-head h3")?.textContent || ""`,
+        );
+        if (!taskDetailWindow.includes("巡检任务详情")) {
+          throw new Error("Task detail window did not open.");
+        }
+        await screenshot("10-task-detail.png");
+        await evaluate(`document.querySelector("#modal-root [data-modal-close]").click()`);
+      }
+      if (page === "ops-workorders") {
+        await evaluate(`document.querySelector('[data-action="dispatch-workorder"]').click()`);
+        await sleep(250);
+        const dispatchWindowTitle = await evaluate(
+          `document.querySelector("#modal-root .modal-head h3")?.textContent || ""`,
+        );
+        if (!dispatchWindowTitle.includes("新建整改派单")) {
+          throw new Error("Work order dispatch window did not open.");
+        }
+        await screenshot("11-dispatch-workorder.png");
+        await evaluate(`
+          (() => {
+            const form = document.querySelector("#work-order-form");
+            form.elements.title.value = "浏览器测试整改派单";
+            form.elements.department.value = "城管部门";
+            form.elements.owner.value = "测试整改员";
+            form.elements.deadline.value = "今日 18:00 前";
+            form.requestSubmit();
+          })()
+        `);
+        await sleep(900);
+        const workOrderCreated = await evaluate(
+          `!document.querySelector("#work-order-form") && document.body.innerText.includes("浏览器测试整改派单")`,
+        );
+        if (!workOrderCreated) {
+          throw new Error("Work order dispatch form did not create a persisted work order.");
+        }
+        await evaluate(`
+          (async () => {
+            const bytes = Uint8Array.from(
+              atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2n9sAAAAASUVORK5CYII="),
+              (character) => character.charCodeAt(0),
+            );
+            const form = new FormData();
+            form.append("file", new Blob([bytes], { type: "image/png" }), "browser-evidence.png");
+            form.append("workOrderId", "WO-1207-004");
+            form.append("capturedAt", new Date().toISOString());
+            form.append("captureSource", "APP_CAMERA");
+            const response = await fetch("/api/files/evidence", {
+              method: "POST",
+              body: form,
+            });
+            const payload = await response.json();
+            if (!response.ok || payload.code !== 0) {
+              throw new Error(payload.message || "Evidence upload failed");
+            }
+          })()
+        `);
+        await evaluate(`document.querySelector('[data-action="view-workorder"][data-id="WO-1207-004"]').click()`);
+        await sleep(350);
+        const workOrderWindow = await evaluate(`({
+          title: document.querySelector("#modal-root .modal-head h3")?.textContent || "",
+          hasEvidenceSection: Boolean(document.querySelector("#modal-root .evidence-empty, #modal-root .evidence-file-grid")),
+          imageCount: document.querySelectorAll("#modal-root .evidence-file-card img").length
+        })`);
+        if (
+          !workOrderWindow.title.includes("工单详情与证据") ||
+          !workOrderWindow.hasEvidenceSection ||
+          workOrderWindow.imageCount < 1
+        ) {
+          throw new Error(`Work order detail window is incomplete: ${JSON.stringify(workOrderWindow)}`);
+        }
+        await evaluate(`document.querySelector("#modal-root [data-modal-close]").click()`);
+      }
+      if (page === "field-tasks") {
+        await evaluate(`document.querySelector('[data-action="open-notifications"]').click()`);
+        await sleep(350);
+        const unreadBefore = await evaluate(
+          `document.querySelectorAll("#modal-root .notification-item.unread").length`,
+        );
+        if (unreadBefore < 1) {
+          throw new Error("Field notification center did not show the new work order notice.");
+        }
+        await screenshot("12-notification-center.png");
+        await evaluate(`document.querySelector('[data-action="read-notification"]').click()`);
+        await sleep(600);
+        const unreadAfter = await evaluate(
+          `document.querySelectorAll("#modal-root .notification-item.unread").length`,
+        );
+        if (unreadAfter >= unreadBefore) {
+          throw new Error("Notification was not marked as read.");
+        }
+        await evaluate(`document.querySelector("#modal-root [data-modal-close]").click()`);
+      }
+      if (page === "field-records") {
+        await evaluate(`document.querySelector('[data-action="export-flight-record"]').click()`);
+        await sleep(450);
+        const exportRecordToast = await evaluate(
+          `[...document.querySelectorAll(".toast")].map((item) => item.textContent).join(" ")`,
+        );
+        if (!exportRecordToast.includes("执行记录 CSV")) {
+          throw new Error("Flight record export did not complete.");
+        }
+      }
       if (page === "field-rectify") {
         const fieldEvidenceLogic = await evaluate(`({
           hasAppCamera: document.body.innerText.includes("必须使用 App 相机现场拍摄"),
@@ -662,6 +841,50 @@ try {
     }
   }
 
+  await browserLogin("leader", "manager01", "Manager01", "leader-approvals");
+  const approvalOpened = await evaluate(`
+    (() => {
+      const button = [...document.querySelectorAll('[data-action="open-approval"]')]
+        .find((item) =>
+          (item.closest(".approval-card") || item.closest("tr"))?.innerText.includes(
+            "S0 事件验收关闭确认",
+          ),
+        );
+      if (!button) return false;
+      button.click();
+      return true;
+    })()
+  `);
+  if (!approvalOpened) {
+    throw new Error("New S0 management approval was not rendered.");
+  }
+  await sleep(450);
+  const approvalEvidenceWindow = await evaluate(`({
+    title: document.querySelector("#modal-root .modal-head h3")?.textContent || "",
+    panelCount: document.querySelectorAll("#modal-root .approval-evidence-panel").length,
+    hasEvidenceState: Boolean(document.querySelector("#modal-root .evidence-empty, #modal-root .evidence-file-grid")),
+    imageCount: document.querySelectorAll("#modal-root .approval-evidence-panel img").length
+  })`);
+  if (
+    !approvalEvidenceWindow.title.includes("重大事项审批详情") ||
+    approvalEvidenceWindow.panelCount !== 2 ||
+    !approvalEvidenceWindow.hasEvidenceState ||
+    approvalEvidenceWindow.imageCount < 1
+  ) {
+    throw new Error(
+      `Approval evidence window is incomplete: ${JSON.stringify(approvalEvidenceWindow)}`,
+    );
+  }
+  await screenshot("13-approval-evidence.png");
+  const downloadedFiles = (await readdir(downloadDir)).filter((name) =>
+    name.toLowerCase().endsWith(".csv"),
+  );
+  if (downloadedFiles.length < 2) {
+    throw new Error(
+      `Expected leader and field CSV downloads: ${JSON.stringify(downloadedFiles)}`,
+    );
+  }
+
   console.log(
     JSON.stringify(
       {
@@ -678,6 +901,7 @@ try {
         mapImport: { ...mapImportPreview, imported: mapImported, published: mapPublished },
         verification: verificationUiChecks,
         field: fieldChecks,
+        downloadedFiles,
         allPagesChecked: routeChecks.length,
         screenshots: artifactDir,
       },

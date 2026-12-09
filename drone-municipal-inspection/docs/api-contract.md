@@ -640,6 +640,10 @@ importMode
 }
 ```
 
+### `GET /api/evidence?workOrderId={workOrderId}&eventId={eventId}`
+
+返回工单或事件的证据文件元数据及受权限保护的下载地址。现场执行只能查询自己上传的文件。
+
 ---
 
 ## 12. 审计与权限
@@ -663,6 +667,9 @@ GET  /api/roles
 GET  /api/departments
 GET  /api/devices
 GET  /api/map-layers
+GET  /api/exports/leader-daily.csv
+GET  /api/exports/sorties.csv
+POST /api/system/backup
 ```
 
 ---
