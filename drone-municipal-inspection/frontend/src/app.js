@@ -46,7 +46,7 @@ const SESSION_KEY = "kxza.session";
 let session = loadSession();
 let selectedRole = "leader";
 let selectedRegisterRole = "field";
-let selectedFieldPosition = "pilot";
+let selectedFieldPosition = "";
 let authMode = "login";
 let citizenPending = 0;
 let citizenReportToOpen = null;
@@ -154,12 +154,28 @@ async function refreshCaptcha() {
   }
 }
 
+function passwordToggleMarkup(inputId, label) {
+  return `
+    <button class="password-toggle" type="button" data-password-toggle="${inputId}" data-visible="false" aria-label="显示${label}" title="显示${label}" aria-pressed="false">
+      <svg class="password-toggle-icon password-icon-show" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M2.2 12s3.5-6.2 9.8-6.2S21.8 12 21.8 12s-3.5 6.2-9.8 6.2S2.2 12 2.2 12Z"></path>
+        <circle cx="12" cy="12" r="3.2"></circle>
+      </svg>
+      <svg class="password-toggle-icon password-icon-hide" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M2.2 12s3.5-6.2 9.8-6.2S21.8 12 21.8 12s-3.5 6.2-9.8 6.2S2.2 12 2.2 12Z"></path>
+        <circle cx="12" cy="12" r="3.2"></circle>
+        <path d="M4 4l16 16"></path>
+      </svg>
+    </button>
+  `;
+}
+
 function renderLogin(errorMessage = "") {
   const availableRoleKeys = ["leader", "operations", "field", "citizen"];
   const activeRoleKey = authMode === "login" ? selectedRole : selectedRegisterRole;
   const role = ROLE_META[activeRoleKey];
   const registrationDepartment = (() => {
-    if (selectedRegisterRole === "citizen") return { fixed: "群众", options: [] };
+    if (selectedRegisterRole === "citizen") return null;
     if (selectedRegisterRole === "leader") {
       return { fixed: "城市运行管理中心", options: [] };
     }
@@ -169,7 +185,10 @@ function renderLogin(errorMessage = "") {
     if (selectedFieldPosition === "pilot") {
       return { fixed: "现场执行组", options: [] };
     }
-    return { fixed: "", options: RESPONSIBILITY_DEPARTMENTS };
+    if (selectedFieldPosition === "rectifier") {
+      return { fixed: "", options: RESPONSIBILITY_DEPARTMENTS };
+    }
+    return null;
   })();
   document.title = "登录｜空巡城安";
   app.innerHTML = `
@@ -232,13 +251,19 @@ function renderLogin(errorMessage = "") {
             ${
               authMode === "register"
                 ? `
-                  <div class="form-field">
-                    <label for="name">姓名</label>
-                    <div class="input-shell">
-                      <span class="input-icon">名</span>
-                      <input id="name" name="name" autocomplete="name" placeholder="请输入真实姓名" />
-                    </div>
-                  </div>
+                  ${
+                    selectedRegisterRole !== "citizen"
+                      ? `
+                        <div class="form-field">
+                          <label for="name">姓名</label>
+                          <div class="input-shell">
+                            <span class="input-icon">名</span>
+                            <input id="name" name="name" autocomplete="name" placeholder="请输入真实姓名" />
+                          </div>
+                        </div>
+                      `
+                      : ""
+                  }
                   ${
                     selectedRegisterRole === "field"
                       ? `
@@ -247,6 +272,7 @@ function renderLogin(errorMessage = "") {
                           <div class="input-shell">
                             <span class="input-icon">岗</span>
                             <select id="field-position" name="fieldPosition" required>
+                              <option value="" disabled ${selectedFieldPosition === "" ? "selected" : ""}>请选择身份</option>
                               <option value="pilot" ${selectedFieldPosition === "pilot" ? "selected" : ""}>飞手</option>
                               <option value="rectifier" ${selectedFieldPosition === "rectifier" ? "selected" : ""}>部门整改人员</option>
                             </select>
@@ -263,27 +289,33 @@ function renderLogin(errorMessage = "") {
                       </div>
                     </div>
                   ` : ""}
-                  <div class="form-field">
-                    <label for="department">所属部门</label>
-                    <div class="input-shell">
-                      <span class="input-icon">部</span>
-                      ${
-                        registrationDepartment.fixed
-                          ? `<input id="department" name="department" value="${escapeHtml(registrationDepartment.fixed)}" readonly />`
-                          : `
-                            <select id="department" name="department" required>
-                              <option value="">请选择责任部门</option>
-                              ${registrationDepartment.options
-                                .map(
-                                  (department) =>
-                                    `<option value="${escapeHtml(department)}">${escapeHtml(department)}</option>`,
-                                )
-                                .join("")}
-                            </select>
-                          `
-                      }
-                    </div>
-                  </div>
+                  ${
+                    registrationDepartment
+                      ? `
+                        <div class="form-field">
+                          <label for="department">所属部门</label>
+                          <div class="input-shell">
+                            <span class="input-icon">部</span>
+                            ${
+                              registrationDepartment.fixed
+                                ? `<input id="department" name="department" value="${escapeHtml(registrationDepartment.fixed)}" readonly />`
+                                : `
+                                  <select id="department" name="department" required>
+                                    <option value="">请选择责任部门</option>
+                                    ${registrationDepartment.options
+                                      .map(
+                                        (department) =>
+                                          `<option value="${escapeHtml(department)}">${escapeHtml(department)}</option>`,
+                                      )
+                                      .join("")}
+                                  </select>
+                                `
+                            }
+                          </div>
+                        </div>
+                      `
+                      : ""
+                  }
                 `
                 : ""
             }
@@ -299,7 +331,7 @@ function renderLogin(errorMessage = "") {
               <div class="input-shell">
                 <span class="input-icon">◇</span>
                 <input id="password" name="password" type="password" autocomplete="current-password" placeholder="英文字母 + 数字，不少于 6 位" />
-                <button class="password-toggle" type="button" data-password-toggle="password" aria-label="显示密码">显示</button>
+                ${passwordToggleMarkup("password", "密码")}
               </div>
             </div>
             ${
@@ -310,7 +342,7 @@ function renderLogin(errorMessage = "") {
                     <div class="input-shell">
                       <span class="input-icon">◇</span>
                       <input id="confirm-password" name="confirmPassword" type="password" autocomplete="new-password" placeholder="请再次输入密码" />
-                      <button class="password-toggle" type="button" data-password-toggle="confirm-password" aria-label="显示确认密码">显示</button>
+                      ${passwordToggleMarkup("confirm-password", "确认密码")}
                     </div>
                   </div>
                 `
@@ -336,8 +368,9 @@ function renderLogin(errorMessage = "") {
               ? `
                 <div class="demo-credentials">
                   <strong>演示账号：</strong>
-                  管理领导 <b>manager01 / Manager01</b> · 业务运营 <b>operator01 / Operator01</b> · 现场执行 <b>field01 / Field01</b>
-                  · 部门整改 <b>rectifier01 / Rectify01</b>
+                  管理领导 <b>manager01 / Manager01</b> · 业务运营 <b>operator01 / Operator01</b><br />
+                  现场执行（飞手）<b>field01 / Field01</b> · 部门整改 <b>rectifier01 / Rectify01</b>
+                  · 群众 <b>citizen01 / Citizen01</b>
                 </div>
               `
               : authMode === "register" ? `
@@ -382,8 +415,14 @@ function bindLoginEvents() {
     button.addEventListener("click", () => {
       const input = document.querySelector(`#${button.dataset.passwordToggle}`);
       if (!input) return;
-      input.type = input.type === "password" ? "text" : "password";
-      button.textContent = input.type === "password" ? "显示" : "隐藏";
+      const visible = button.dataset.visible !== "true";
+      input.type = visible ? "text" : "password";
+      button.dataset.visible = String(visible);
+      button.setAttribute("aria-pressed", String(visible));
+      const action = visible ? "隐藏" : "显示";
+      const label = button.dataset.passwordToggle === "confirm-password" ? "确认密码" : "密码";
+      button.setAttribute("aria-label", `${action}${label}`);
+      button.setAttribute("title", `${action}${label}`);
     });
   });
 
@@ -424,14 +463,19 @@ function bindLoginEvents() {
           captchaCode: captcha,
         });
       } else {
-        const name = form.elements.name.value.trim();
-        const department = form.elements.department.value.trim();
+        const name = form.elements.name?.value.trim() || "";
+        const department = form.elements.department?.value.trim() || "";
         const fieldPosition =
           selectedRegisterRole === "field"
-            ? form.elements.fieldPosition?.value || selectedFieldPosition
+            ? form.elements.fieldPosition?.value || ""
             : null;
         const confirmPassword = form.elements.confirmPassword.value;
-        if (name.length < 2) throw new Error("请输入至少 2 个字符的姓名");
+        if (selectedRegisterRole !== "citizen" && name.length < 2) {
+          throw new Error("请输入至少 2 个字符的姓名");
+        }
+        if (selectedRegisterRole === "field" && !fieldPosition) {
+          throw new Error("请选择现场岗位");
+        }
         if (selectedRegisterRole === "field" && fieldPosition === "rectifier" && !department) {
           throw new Error("请选择责任部门");
         }

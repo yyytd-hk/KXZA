@@ -37,6 +37,14 @@ const demoAccounts = [
     role: "field",
     fieldPosition: "rectifier",
   },
+  {
+    username: "citizen01",
+    password: "Citizen01",
+    name: "陈群众",
+    department: "群众",
+    role: "citizen",
+    fieldPosition: null,
+  },
 ];
 
 async function hashPassword(password) {
@@ -94,16 +102,12 @@ for (const account of demoAccounts) {
   }
 }
 
+const demoUsernames = demoAccounts.map((account) => account.username);
 db.prepare(`
   DELETE FROM sessions WHERE user_id IN (
-    SELECT id FROM users WHERE username IN (?, ?, ?, ?)
+    SELECT id FROM users WHERE username IN (${demoUsernames.map(() => "?").join(", ")})
   )
-`).run(
-  demoAccounts[0].username,
-  demoAccounts[1].username,
-  demoAccounts[2].username,
-  demoAccounts[3].username,
-);
+`).run(...demoUsernames);
 
 console.log("SQLite 演示账号已初始化：");
 for (const account of demoAccounts) {

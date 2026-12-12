@@ -257,6 +257,14 @@ async function migrateOrSeedUsers() {
       role: "field",
       fieldPosition: "rectifier",
     },
+    {
+      username: "citizen01",
+      password: "Citizen01",
+      name: "陈群众",
+      department: "群众",
+      role: "citizen",
+      fieldPosition: null,
+    },
   ];
 
   const now = new Date().toISOString();
@@ -574,8 +582,14 @@ async function handleApi(request, response) {
     if (findUserByUsername(body.username)) {
       throw new HttpError(409, "该账号已存在", "USERNAME_EXISTS");
     }
-    const name = String(body.name || "").trim();
-    if (name.length < 2 || name.length > 30) {
+    const name =
+      body.role === "citizen"
+        ? String(body.name || `群众 ${body.username}`).trim()
+        : String(body.name || "").trim();
+    if (
+      (body.role !== "citizen" && name.length < 2) ||
+      name.length > 30
+    ) {
       throw new HttpError(400, "姓名长度应为 2-30 个字符", "INVALID_NAME");
     }
     const assignment = resolveAccountAssignment(

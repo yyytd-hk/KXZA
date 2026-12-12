@@ -315,7 +315,6 @@ async function checkCitizenBrowser() {
   await evaluate(`
     {
     const form = document.querySelector("#auth-form");
-    form.elements.name.value = "浏览器群众";
     form.elements.username.value = "browsercitizen";
     form.elements.password.value = "Citizen01";
     form.querySelector("#confirm-password").value = "Citizen01";
@@ -447,6 +446,9 @@ try {
     captchaLoaded: Boolean(document.querySelector("#captcha-image")?.src.startsWith("data:image/svg+xml")),
     captchaId: document.querySelector("#captcha-image")?.dataset.captchaId || "",
     passwordPlaceholder: document.querySelector("#password")?.placeholder || "",
+    passwordToggleHasIcon: Boolean(document.querySelector('[data-password-toggle="password"] svg')),
+    passwordToggleText: document.querySelector('[data-password-toggle="password"]')?.textContent.trim() || "",
+    demoCredentials: document.querySelector(".demo-credentials")?.textContent || "",
     hasLoginDescription: Boolean(document.querySelector(".login-form-head p")),
     rightHeadingSize: getComputedStyle(document.querySelector(".login-form-head h2")).fontSize,
     rightLabelSize: getComputedStyle(document.querySelector(".form-field > label")).fontSize,
@@ -459,6 +461,12 @@ try {
   }
   if (!loginChecks.captchaLoaded || !loginChecks.captchaId) {
     throw new Error("Server captcha image was not rendered.");
+  }
+  if (!loginChecks.passwordToggleHasIcon || loginChecks.passwordToggleText) {
+    throw new Error("Password visibility control should use an eye icon without text.");
+  }
+  if (!loginChecks.demoCredentials.includes("citizen01 / Citizen01")) {
+    throw new Error("Citizen demo account is missing from login credentials.");
   }
   if (
     loginChecks.rightHeadingSize !== "28px" ||
@@ -477,7 +485,9 @@ try {
   await command("Input.dispatchKeyEvent", {type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9});
   if (!(await evaluate(`document.activeElement.id === "password"`))) throw new Error("Keyboard tab order is incorrect.");
   await evaluate(`document.querySelector('[data-password-toggle="password"]').click()`);
-  if (!(await evaluate(`document.querySelector("#password").type === "text"`))) throw new Error("Password visibility control failed.");
+  if (!(await evaluate(`document.querySelector("#password").type === "text" && document.querySelector('[data-password-toggle="password"]').dataset.visible === "true"`))) {
+    throw new Error("Password visibility control failed.");
+  }
   await evaluate(`document.querySelector('[data-password-toggle="password"]').click()`);
 
   const identityChecks = [];
@@ -520,6 +530,20 @@ try {
     await waitForExpression(`Boolean(document.querySelector("#captcha-image")?.dataset.captchaId)`);
   }
 
+  await browserLogin("citizen", "citizen01", "Citizen01", "citizen-new");
+  await waitForExpression(`Boolean(document.querySelector("[data-new-report] form"))`);
+  const demoCitizenWorkspace = await evaluate(`({
+    hash: location.hash,
+    title: document.title,
+    hasNewReport: Boolean(document.querySelector("[data-new-report] form"))
+  })`);
+  if (demoCitizenWorkspace.hash !== "#citizen-new" || !demoCitizenWorkspace.hasNewReport) {
+    throw new Error(`Citizen demo login failed: ${JSON.stringify(demoCitizenWorkspace)}`);
+  }
+  await evaluate(`fetch("/api/auth/logout", {method:"POST"}).then(() => sessionStorage.removeItem("kxza.session"))`);
+  await command("Page.navigate", { url: baseUrl });
+  await waitForExpression(`Boolean(document.querySelector("#captcha-image")?.dataset.captchaId)`);
+
 
 
   await evaluate(`document.querySelector('[data-auth-mode="register"]').click()`);
@@ -530,8 +554,11 @@ try {
     hasName: Boolean(document.querySelector("#name")),
     hasConfirmPassword: Boolean(document.querySelector("#confirm-password")),
     hasFieldPosition: Boolean(document.querySelector("#field-position")),
-    departmentElement: document.querySelector("#department")?.tagName || "",
-    departmentReadonly: document.querySelector("#department")?.readOnly || false,
+    fieldPositionValue: document.querySelector("#field-position")?.value ?? "missing",
+    fieldPositionPlaceholder: document.querySelector("#field-position option[value='']")?.textContent.trim() || "",
+    hasDepartment: Boolean(document.querySelector("#department")),
+    hasRegistrationCode: Boolean(document.querySelector("#registration-code")),
+    confirmPasswordToggleHasIcon: Boolean(document.querySelector('[data-password-toggle="confirm-password"] svg')),
     submitText: document.querySelector("#auth-form button[type='submit']")?.textContent || ""
   })`);
   if (
@@ -539,12 +566,39 @@ try {
     !registerUiChecks.hasName ||
     !registerUiChecks.hasConfirmPassword ||
     !registerUiChecks.hasFieldPosition ||
-    registerUiChecks.departmentElement !== "INPUT" ||
-    !registerUiChecks.departmentReadonly ||
+    registerUiChecks.fieldPositionValue !== "" ||
+    registerUiChecks.fieldPositionPlaceholder !== "请选择身份" ||
+    registerUiChecks.hasDepartment ||
+    !registerUiChecks.hasRegistrationCode ||
+    !registerUiChecks.confirmPasswordToggleHasIcon ||
     !registerUiChecks.submitText.includes("注 册")
   ) {
     throw new Error("Registration interface is incomplete.");
   }
+  await screenshot("01a-field-register-default.png");
+
+  await evaluate(`document.querySelector('[data-login-role="citizen"]').click()`);
+  await sleep(250);
+  const citizenRegisterUi = await evaluate(`({
+    hasName: Boolean(document.querySelector("#name")),
+    hasDepartment: Boolean(document.querySelector("#department")),
+    hasFieldPosition: Boolean(document.querySelector("#field-position")),
+    hasRegistrationCode: Boolean(document.querySelector("#registration-code")),
+    hasConfirmPassword: Boolean(document.querySelector("#confirm-password"))
+  })`);
+  if (
+    citizenRegisterUi.hasName ||
+    citizenRegisterUi.hasDepartment ||
+    citizenRegisterUi.hasFieldPosition ||
+    citizenRegisterUi.hasRegistrationCode ||
+    !citizenRegisterUi.hasConfirmPassword
+  ) {
+    throw new Error(`Citizen registration fields are incorrect: ${JSON.stringify(citizenRegisterUi)}`);
+  }
+  await screenshot("01c-citizen-register.png");
+
+  await evaluate(`document.querySelector('[data-login-role="field"]').click()`);
+  await sleep(250);
   await evaluate(`
     (() => {
       const select = document.querySelector("#field-position");

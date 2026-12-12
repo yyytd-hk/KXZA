@@ -156,7 +156,13 @@ async function checkCitizenFlow() {
     role: "operations", username: "uninvitedops", password: "Citizen01",
     name: "未获授权的注册", registrationCode: "",
   }), 403, /注册码/);
-  await registerAccount({ role: "citizen", username: "citizenqa01", password: "Citizen01", name: "上报群众" });
+  const registeredCitizen = await registerAccount({
+    role: "citizen",
+    username: "citizenqa01",
+    password: "Citizen01",
+  });
+  assert.equal(registeredCitizen.user.name, "群众 citizenqa01");
+  assert.equal(registeredCitizen.user.department, "群众");
   await login("citizen", "citizenqa01", "Citizen01");
   const firstCookie = cookie;
   await rejectStatus(request("/api/operations/dashboard"), 403);
@@ -266,8 +272,13 @@ try {
   await waitForServer();
   const health = await request("/api/health");
   assert.equal(health.mode, "sqlite-database");
-  assert.equal(health.users, 4);
+  assert.equal(health.users, 5);
   assert.equal(health.aircraftIntegration, "pending");
+
+  await login("citizen", "citizen01", "Citizen01");
+  const demoCitizen = await request("/api/auth/me");
+  assert.equal(demoCitizen.role, "citizen");
+  assert.equal(demoCitizen.department, "群众");
 
   const registeredLeader = await registerAccount({
     role: "leader",

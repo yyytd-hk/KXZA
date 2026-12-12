@@ -133,7 +133,7 @@ field        现场执行
 
 ### `POST /api/auth/register`
 
-当前代码已实现。`leader`、`operations`、`field` 三类顶层身份均可注册。
+当前代码已实现。`leader`、`operations`、`field`、`citizen` 四类顶层身份均可注册；群众可自助注册，工作人员注册必须提交部署方配置的工作人员注册码。
 
 请求：
 
@@ -145,6 +145,19 @@ field        现场执行
   "password": "Field02",
   "role": "field",
   "fieldPosition": "pilot",
+  "registrationCode": "deployment-staff-code",
+  "captchaId": "captcha-uuid",
+  "captchaCode": "A8K2"
+}
+```
+
+群众注册无需姓名、所属部门或工作人员注册码：
+
+```json
+{
+  "username": "citizen01",
+  "password": "Citizen01",
+  "role": "citizen",
   "captchaId": "captcha-uuid",
   "captchaCode": "A8K2"
 }
@@ -155,10 +168,12 @@ field        现场执行
 - 账号以英文字母开头；
 - 账号仅允许英文字母、数字、下划线，长度 4-24 位；
 - 密码不少于 6 位，必须同时包含英文字母和数字；
-- 姓名长度 2-30 个字符；
+- 管理领导、业务运营和现场执行的姓名长度 2-30 个字符；群众姓名由账号自动生成；
+- 工作人员注册码必须与环境变量 `KXZA_STAFF_REGISTRATION_CODE` 一致；
 - `leader` 部门固定为城市运行管理中心；
 - `operations` 部门固定为市政巡检运营组；
 - `field` 必须提供 `fieldPosition`：`pilot` 部门固定为现场执行组，`rectifier` 只能选择责任部门；
+- `citizen` 部门固定为群众，不要求姓名和所属部门；
 - 注册成功后直接建立登录会话。
 
 ### `POST /api/auth/logout`

@@ -98,7 +98,9 @@ export const ROLE_META = {
   citizen: {
     key: "citizen", short: "众", label: "群众", title: "群众服务",
     description: "拍照上报、进度反馈与积分兑换",
-    username: "", home: "citizen-new",
+    username: "citizen01",
+    defaultPassword: "Citizen01",
+    home: "citizen-new",
     nav: [
       { id: "citizen-new", label: "我要上报", icon: "报" },
       { id: "citizen-reports", label: "我的上报", icon: "查" },
@@ -164,6 +166,13 @@ export const DEMO_USERS = {
     fieldPosition: "rectifier",
     name: "赵整改",
     department: "市政设施部门",
+  },
+  citizen: {
+    username: ROLE_META.citizen.username,
+    password: ROLE_META.citizen.defaultPassword,
+    role: "citizen",
+    name: "陈群众",
+    department: "群众",
   },
 };
 
