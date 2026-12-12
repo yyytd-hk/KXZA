@@ -528,15 +528,16 @@ try {
       document.querySelector("#captcha-input").value = [...svg.matchAll(/<text[^>]*>([^<])<\\/text>/g)].map((match) => match[1]).join("");
       document.querySelector("#auth-form").requestSubmit();
     `);
-    await waitForExpression(`Boolean(document.querySelector(".workspace-guide"))`);
+    await waitForExpression(`location.hash === ${JSON.stringify(expectedHome)} && Boolean(document.querySelector(".content"))`);
     const result = await evaluate(`({
       home: location.hash,
       role: JSON.parse(sessionStorage.getItem("kxza.session")).user.role,
       fieldPosition: JSON.parse(sessionStorage.getItem("kxza.session")).user.fieldPosition,
       navCount: document.querySelectorAll(".nav-link").length,
-      name: document.querySelector(".workspace-eyebrow").textContent
+      hasWorkspaceGuide: Boolean(document.querySelector(".workspace-guide")),
+      hasWorkspaceLabel: document.body.innerText.includes("工作区")
     })`);
-    if (result.role !== expectedRole || result.home !== expectedHome || result.navCount !== expectedNav || result.fieldPosition !== expectedPosition) {
+    if (result.role !== expectedRole || result.home !== expectedHome || result.navCount !== expectedNav || result.fieldPosition !== expectedPosition || result.hasWorkspaceGuide || result.hasWorkspaceLabel) {
       throw new Error(`Classified login workspace routing failed: ${JSON.stringify(result)}`);
     }
     identityChecks.push(result);

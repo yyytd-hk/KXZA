@@ -571,7 +571,6 @@ function renderAppShell(pageId) {
             <span>LOW-ALTITUDE GOVERNANCE</span>
           </div>
         </div>
-        <div class="nav-section-label">${escapeHtml(roleMeta.label)}工作区</div>
         <nav class="side-nav" aria-label="${escapeHtml(roleMeta.label)}导航">
           ${roleMeta.nav
             .map(
@@ -637,7 +636,7 @@ function renderAppShell(pageId) {
             </div>
           </div>
         </header>
-        <main class="content">${workspaceMarkup(session.user, roleMeta, allowedPage)}${renderPage(role, allowedPage)}</main>
+        <main class="content">${workspaceMarkup(roleMeta, allowedPage)}${renderPage(role, allowedPage)}</main>
       </div>
     </div>
   `;

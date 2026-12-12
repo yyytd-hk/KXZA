@@ -1,13 +1,5 @@
 import { escapeHtml } from "./ui.js";
 
-export const WORKSPACES = {
-  leader: { name: "管理领导", focus: "督办重点风险，决定重大事项", scope: "全局成效、重点风险、重大审批", handoff: "督办要求交由业务运营推进", deliverable: "督办意见与重大事项决定" },
-  operations: { name: "业务运营", focus: "安排巡检，复核问题，派单验收", scope: "巡检目标、事件判断、整改工单", handoff: "采集交给飞手，整改交给责任部门", deliverable: "明确的任务、工单与验收结论" },
-  pilot: { name: "巡检飞手", focus: "规划航线，执行巡检，提交证据", scope: "任务池与本人巡检、按需复检", handoff: "采集资料交给业务运营复核", deliverable: "现场照片、视频与采集记录" },
-  rectifier: { name: "部门整改人员", focus: "处理本部门问题，提交整改结果", scope: "本部门整改工单与处置记录", handoff: "整改证据交给业务运营验收", deliverable: "整改说明与前后对比证据" },
-  citizen: { name: "群众", focus: "上报身边的市政问题", scope: "本人的上报、处理进度与反馈记录", handoff: "上报内容交由业务运营受理", deliverable: "问题说明、位置与现场照片" },
-};
-
 export function navigationPages(meta) {
   return meta.nav.flatMap((item) => item.children || [item]);
 }
@@ -16,16 +8,11 @@ export function activeNavigation(meta, pageId) {
   return meta.nav.find((item) => item.id === pageId || item.children?.some((child) => child.id === pageId));
 }
 
-export function workspaceMarkup(user, meta, pageId) {
-  const key = user.role === "field" ? user.fieldPosition || "pilot" : user.role;
-  const info = WORKSPACES[key];
+export function workspaceMarkup(meta, pageId) {
   const active = activeNavigation(meta, pageId);
-  return `
-    <section class="workspace-guide" aria-label="当前岗位分工">
-      <div class="workspace-purpose"><span class="workspace-eyebrow">${info.name}工作区</span><strong>${info.focus}</strong><p>${info.handoff}</p></div>
-      <details class="responsibility-guide"><summary>查看身份分工</summary><div class="responsibility-grid">${Object.entries(WORKSPACES).map(([role, value]) => `<article class="${role === key ? "current" : ""}"><strong>${value.name}${role === key ? " · 当前身份" : ""}</strong><p>${value.focus}</p><span>负责范围：${value.scope}</span><span>交付成果：${value.deliverable}</span></article>`).join("")}</div><p class="responsibility-flow">业务运营派巡检 → 飞手采集 → 运营复核派单 → 部门整改 → 运营验收；S0 初验通过后提交领导确认。</p></details>
-    </section>
-    ${active?.children ? `<nav class="workspace-subnav" aria-label="${active.label}子栏目">${active.children.map((item) => `<button type="button" data-route="${item.id}" class="${item.id === pageId ? "active" : ""}" ${item.id === pageId ? 'aria-current="page"' : ""}>${item.label}</button>`).join("")}</nav>` : ""}`;
+  return active?.children
+    ? `<nav class="workspace-subnav" aria-label="${active.label}子栏目">${active.children.map((item) => `<button type="button" data-route="${item.id}" class="${item.id === pageId ? "active" : ""}" ${item.id === pageId ? 'aria-current="page"' : ""}>${item.label}</button>`).join("")}</nav>`
+    : "";
 }
 
 export function taskHandoff(task) {
