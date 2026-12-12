@@ -511,12 +511,12 @@ svg {
   stroke-linejoin: round;
 }
 
-.password-icon-hide,
-.password-toggle[data-visible="true"] .password-icon-show {
+.password-icon-visible,
+.password-toggle[data-visible="true"] .password-icon-hidden {
   display: none;
 }
 
-.password-toggle[data-visible="true"] .password-icon-hide {
+.password-toggle[data-visible="true"] .password-icon-visible {
   display: block;
 }
 

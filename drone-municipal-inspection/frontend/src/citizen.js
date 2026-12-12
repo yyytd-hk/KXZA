@@ -4,15 +4,12 @@ import { escapeHtml as h } from "./ui.js";
 import { CITIZEN_CATEGORIES, REPORT_STATUS } from "./citizen-shared.js";
 
 const BASE = "/api/citizen";
-const redemptionStatus = { pending: "待领取", collected: "已领取", cancelled: "已取消" };
-const pointsKind = { report: "上报办结奖励", redeem: "周边兑换", refund: "兑换取消退还" };
 const date = (value) => new Date(value).toLocaleString("zh-CN", { hour12: false });
 const options = (values) => Object.entries(values).map(([id, label]) => `<option value="${h(id)}">${h(label)}</option>`).join("");
 const json = (path, method, body) => request(BASE + path, { method, body: JSON.stringify(body) });
 const blank = (message) => `<p class="citizen-muted">${h(message)}</p>`;
 const errorLine = '<p class="citizen-error" role="alert" hidden></p>';
 const key = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, "0")).join("");
-const redemptionKeys = new Map();
 
 function showError(element, message = "") {
   const line = element.querySelector(".citizen-error");
@@ -143,7 +140,7 @@ function renderHistory(report) {
 function mountReview(root, report, notify, reload) {
   const actions = {
     accept: "受理并确认有效", supplement: "退回补充", reject: "不予受理",
-    duplicate: "标记重复", complete: "办结并发放积分",
+    duplicate: "标记重复", complete: "办结并反馈群众",
   };
   const allowed = report.workOrderId ? [] : report.status === "pending"
     ? ["accept", "supplement", "reject", "duplicate"] : report.status === "processing"
@@ -275,100 +272,6 @@ async function mountReports(root, operator, context) {
   } else await list();
 }
 
-function rewardForm(item = {}) {
-  return `<form class="citizen-form" data-reward="${h(item.id || "")}">
-    <label>商品名称<input name="name" maxlength="80" required value="${h(item.name || "")}"></label>
-    <label>商品说明<textarea name="description" maxlength="300" rows="2">${h(item.description || "")}</textarea></label>
-    <label>线下领取说明<textarea name="pickup" maxlength="300" rows="2" required>${h(item.pickup || "")}</textarea></label>
-    <div class="citizen-actions">
-      <label>所需积分<input name="cost" type="number" min="1" max="1000000" required value="${item.cost ?? ""}"></label>
-      <label>库存<input name="stock" type="number" min="0" max="1000000" required value="${item.stock ?? 0}"></label>
-    </div>
-    <label class="citizen-check"><input name="active" type="checkbox" ${item.active ? "checked" : ""}> 上架开放兑换</label>
-    ${errorLine}<button type="submit" class="primary-btn">${item.id ? "保存商品" : "新增商品"}</button>
-  </form>`;
-}
-
-function redemptionCards(items, operator) {
-  return items.length ? items.map((item) => `<article class="citizen-record">
-    <div><h3>${h(item.reward_name)} <span class="citizen-status">${redemptionStatus[item.status]}</span></h3>
-    <p>${h(item.pickup)}</p><p>${item.cost} 积分 · ${date(item.created_at)}${operator ? ` · ${h(item.author)}` : ""}</p>
-    <small class="citizen-id">${h(item.id)}</small></div>
-    ${operator && item.status === "pending" ? `<form class="citizen-form" data-redemption="${h(item.id)}">
-      ${errorLine}<div class="citizen-actions">
-        <button class="primary-btn" name="action" value="collect">确认已领取</button>
-        <button class="secondary-btn" name="action" value="cancel">取消并退还</button>
-      </div></form>` : ""}</article>`).join("") : blank("暂无兑换记录");
-}
-
-async function mountRewards(root, operator, context) {
-  async function load() {
-    try {
-      const [rewards, orders, account] = await Promise.all([
-        request(BASE + "/rewards"), request(BASE + "/redemptions"),
-        request(BASE + (operator ? "/settings" : "/wallet")),
-      ]);
-      if (!root.isConnected) return;
-      root.innerHTML = `
-        <header class="citizen-heading"><h2>积分与兑换</h2>${operator ? "" : `<p>可用积分 <strong class="citizen-balance">${account.balance}</strong></p>`}</header>
-        ${operator ? `
-          <h3>上报奖励</h3>
-          <form class="citizen-form" data-settings>
-            <label>每条有效上报办结后奖励积分<input type="number" name="reportReward" min="0" max="10000" required value="${account.reportReward}"></label>
-            ${errorLine}<button class="secondary-btn">保存分值</button>
-          </form>
-          <h3>商品与库存</h3>
-          <details><summary>新增可兑换商品</summary>${rewardForm()}</details>
-          ${rewards.map((item) => `<details><summary>${h(item.name)} · 库存 ${item.stock} · ${item.active ? "上架" : "下架"}</summary>${rewardForm(item)}</details>`).join("")}
-        ` : `
-          <h3>可兑换周边</h3>
-          ${rewards.length ? rewards.map((item) => `<article class="citizen-record">
-            <div><h3>${h(item.name)}</h3><p>${h(item.description)}</p><p>${h(item.pickup)}</p><small>库存 ${item.stock}</small></div>
-            <form class="citizen-form" data-redeem="${h(item.id)}">
-              ${errorLine}<button class="primary-btn" ${item.stock < 1 || item.cost > account.balance ? "disabled" : ""}>
-                ${item.stock < 1 ? "库存不足" : item.cost > account.balance ? `${item.cost} 积分 · 积分不足` : `${item.cost} 积分兑换`}
-              </button>
-            </form></article>`).join("") : blank("暂无上架商品")}
-          <h3>积分变动</h3>
-          ${account.entries.length ? `<ul class="citizen-ledger">${account.entries.map((entry) =>
-            `<li><span>${pointsKind[entry.kind]} · ${date(entry.created_at)}</span><strong>${entry.delta > 0 ? "+" : ""}${entry.delta}</strong></li>`
-          ).join("")}</ul>` : blank("暂无积分变动")}
-        `}
-        <h3>兑换记录</h3>${redemptionCards(orders, operator)}`;
-      const settings = root.querySelector("[data-settings]");
-      if (settings) onSubmit(settings, async (data) => {
-        await json("/settings", "PATCH", { reportReward: Number(data.get("reportReward")) });
-        context.toast("奖励分值已保存", "success");
-      });
-      root.querySelectorAll("[data-reward]").forEach((form) => onSubmit(form, async (data) => {
-        const id = form.dataset.reward;
-        await json("/rewards" + (id ? `/${id}` : ""), id ? "PATCH" : "POST", {
-          ...Object.fromEntries(data), cost: Number(data.get("cost")), stock: Number(data.get("stock")), active: data.has("active"),
-        });
-        context.toast("商品已保存", "success");
-        await load();
-      }));
-      root.querySelectorAll("[data-redeem]").forEach((form) => onSubmit(form, async () => {
-        const rewardId = form.dataset.redeem;
-        if (!redemptionKeys.has(rewardId)) redemptionKeys.set(rewardId, key());
-        await json("/redemptions", "POST", { rewardId, requestKey: redemptionKeys.get(rewardId) });
-        redemptionKeys.delete(rewardId);
-        context.toast("兑换成功，可到兑换记录查看领取说明", "success");
-        await load();
-      }));
-      root.querySelectorAll("[data-redemption]").forEach((form) => onSubmit(form, async (_data, button) => {
-        await json(`/redemptions/${form.dataset.redemption}`, "PATCH", { action: button.value });
-        context.toast(button.value === "cancel" ? "积分和库存已退还" : "已确认领取", "success");
-        await load();
-      }));
-    } catch (error) {
-      if (!root.isConnected) return;
-      root.textContent = error.message;
-    }
-  }
-  await load();
-}
-
 export function mountCitizenFeature(page, context) {
   const root = document.querySelector("#citizen-feature");
   if (!root) return;
@@ -383,5 +286,4 @@ export function mountCitizenFeature(page, context) {
       },
     });
   } else if (page.endsWith("-reports")) void mountReports(root, page.startsWith("ops-"), context);
-  else void mountRewards(root, page.startsWith("ops-"), context);
 }

@@ -157,11 +157,11 @@ async function refreshCaptcha() {
 function passwordToggleMarkup(inputId, label) {
   return `
     <button class="password-toggle" type="button" data-password-toggle="${inputId}" data-visible="false" aria-label="显示${label}" title="显示${label}" aria-pressed="false">
-      <svg class="password-toggle-icon password-icon-show" viewBox="0 0 24 24" aria-hidden="true">
+      <svg class="password-toggle-icon password-icon-visible" viewBox="0 0 24 24" aria-hidden="true">
         <path d="M2.2 12s3.5-6.2 9.8-6.2S21.8 12 21.8 12s-3.5 6.2-9.8 6.2S2.2 12 2.2 12Z"></path>
         <circle cx="12" cy="12" r="3.2"></circle>
       </svg>
-      <svg class="password-toggle-icon password-icon-hide" viewBox="0 0 24 24" aria-hidden="true">
+      <svg class="password-toggle-icon password-icon-hidden" viewBox="0 0 24 24" aria-hidden="true">
         <path d="M2.2 12s3.5-6.2 9.8-6.2S21.8 12 21.8 12s-3.5 6.2-9.8 6.2S2.2 12 2.2 12Z"></path>
         <circle cx="12" cy="12" r="3.2"></circle>
         <path d="M4 4l16 16"></path>
@@ -561,11 +561,6 @@ function renderAppShell(pageId) {
   const pageTitle = getPageTitle(roleMeta, allowedPage);
   document.title = `${pageTitle}｜空巡城安`;
 
-  if (role === "citizen") {
-    renderCitizenShell(roleMeta, allowedPage);
-    return;
-  }
-
   app.innerHTML = `
     <div class="app-shell role-${role}">
       <header class="sidebar">
@@ -597,6 +592,8 @@ function renderAppShell(pageId) {
               ? "重点督办 · 重大审批 · 成效查看"
               : role === "operations"
                 ? "巡检调度 · 事件复核 · 派单验收"
+                : role === "citizen"
+                  ? "拍照上报 · 进度查询 · 通知反馈"
                 : session.user.fieldPosition === "rectifier"
                   ? "本部门工单 · 现场取证 · 验收结果"
                   : "巡检接单 · 航线规划 · 证据采集"
@@ -611,12 +608,16 @@ function renderAppShell(pageId) {
             <span class="role-badge">${escapeHtml(roleMeta.label)}</span>
           </div>
           <div class="topbar-right">
-            <div class="urgency-legend" aria-label="优先级图例">
-              <span class="legend-item s0"><i class="legend-dot"></i>S0 立即</span>
-              <span class="legend-item s1"><i class="legend-dot"></i>S1 当日</span>
-              <span class="legend-item s2"><i class="legend-dot"></i>S2 计划</span>
-              <span class="legend-item s3"><i class="legend-dot"></i>S3 常态</span>
-            </div>
+            ${
+              role === "citizen"
+                ? '<span class="role-service-note">群众服务 · 上报与进度</span>'
+                : `<div class="urgency-legend" aria-label="优先级图例">
+                    <span class="legend-item s0"><i class="legend-dot"></i>S0 立即</span>
+                    <span class="legend-item s1"><i class="legend-dot"></i>S1 当日</span>
+                    <span class="legend-item s2"><i class="legend-dot"></i>S2 计划</span>
+                    <span class="legend-item s3"><i class="legend-dot"></i>S3 常态</span>
+                  </div>`
+            }
             <button class="notification-trigger" type="button" data-action="open-notifications">
               <span>通</span>
               <b id="notification-count" class="${unreadNotifications ? "" : "hidden"}">${unreadNotifications}</b>
@@ -643,25 +644,6 @@ function renderAppShell(pageId) {
 
   mountFieldPage(allowedPage, { toast });
   mountCitizenPage(allowedPage);
-}
-
-function renderCitizenShell(meta, page) {
-  app.innerHTML = `<div class="citizen-shell">
-    <header class="citizen-header">
-      <div><strong>空巡城安</strong><span>群众服务</span></div>
-      <div class="citizen-actions">
-        <button type="button" class="secondary-btn" data-action="open-notifications">通知
-          <b id="notification-count" class="${unreadNotifications ? "" : "hidden"}">${unreadNotifications}</b>
-        </button>
-        <button type="button" class="secondary-btn" data-action="logout">退出</button>
-      </div>
-    </header>
-    <nav class="citizen-nav" aria-label="群众服务导航">
-      ${meta.nav.map((item) => `<button type="button" data-route="${item.id}" ${item.id === page ? 'aria-current="page"' : ""}>${item.label}</button>`).join("")}
-    </nav>
-    <main class="citizen-feature" id="citizen-feature" aria-label="${getPageTitle(meta, page)}"></main>
-  </div>`;
-  mountCitizenPage(page);
 }
 
 function mountCitizenPage(page) {
@@ -701,6 +683,7 @@ async function refreshCitizenIndicators() {
 
 function renderPage(role, pageId) {
   if (pageId.startsWith("ops-citizen-")) return '<section id="citizen-feature" class="citizen-feature"></section>';
+  if (pageId.startsWith("citizen-")) return '<section id="citizen-feature" class="citizen-feature"></section>';
   if (role === "leader") return renderLeaderPage(pageId);
   if (role === "operations") return renderOperationsPage(pageId);
   return renderFieldPage(pageId, {

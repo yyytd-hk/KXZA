@@ -324,8 +324,21 @@ async function checkCitizenBrowser() {
     }
   `);
   await waitForExpression(`location.hash === "#citizen-new" && Boolean(document.querySelector("[data-new-report] form"))`);
-  const citizenMobileFits = await evaluate(`document.documentElement.scrollWidth <= innerWidth && Boolean(document.querySelector('input[capture="environment"]'))`);
-  if (!citizenMobileFits) throw new Error("Citizen workspace overflows the mobile viewport or lacks camera input.");
+  const citizenMobileState = await evaluate(`({
+    scrollWidth: document.documentElement.scrollWidth,
+    innerWidth,
+    hasCamera: Boolean(document.querySelector('input[capture="environment"]')),
+    appShell: Boolean(document.querySelector(".app-shell.role-citizen")),
+    featureWidth: document.querySelector("#citizen-feature")?.getBoundingClientRect().width || 0,
+    overflowing: [...document.querySelectorAll("body *")]
+      .filter((item) => item.getBoundingClientRect().right > innerWidth + 1)
+      .slice(0, 8)
+      .map((item) => ({ tag: item.tagName, className: item.className, right: item.getBoundingClientRect().right }))
+  })`);
+  const citizenMobileFits = citizenMobileState.scrollWidth <= citizenMobileState.innerWidth && citizenMobileState.hasCamera;
+  if (!citizenMobileFits) {
+    throw new Error(`Citizen workspace overflows the mobile viewport or lacks camera input: ${JSON.stringify(citizenMobileState)}`);
+  }
   await evaluate(`
     {
     const form = document.querySelector("[data-new-report] form");
@@ -355,33 +368,31 @@ async function checkCitizenBrowser() {
   await evaluate(`{ const form = document.querySelector("[data-review]"); form.elements.message.value = "已修复测试设施"; form.requestSubmit(); }`);
   await waitForExpression(`document.querySelector(".citizen-timeline")?.textContent.includes("已修复测试设施")`);
   await screenshot("16-operations-citizen-report.png");
-  await browserLogin("operations", "operator01", "Operator01", "ops-citizen-rewards");
-  await waitForExpression(`Boolean(document.querySelector("[data-reward]"))`);
-  await evaluate(`
-    {
-    const form = document.querySelector("[data-reward]");
-    form.closest("details").open = true;
-    form.elements.name.value = "测试周边";
-    form.elements.pickup.value = "测试服务台";
-    form.elements.cost.value = "5";
-    form.elements.stock.value = "1";
-    form.elements.active.checked = true;
-    form.requestSubmit();
-    }
-  `);
-  await waitForExpression(`document.querySelector(".citizen-feature")?.textContent.includes("测试周边")`);
   await browserLogin("citizen", "browsercitizen", "Citizen01", "citizen-reports");
-  await waitForExpression(`Boolean(document.querySelector(".citizen-shell [data-action=open-notifications] #notification-count:not(.hidden)"))`);
-  await evaluate(`document.querySelector(".citizen-shell [data-action=open-notifications]").click()`);
+  await waitForExpression(`Boolean(document.querySelector(".app-shell.role-citizen [data-action=open-notifications] #notification-count:not(.hidden)"))`);
+  await evaluate(`document.querySelector(".app-shell.role-citizen [data-action=open-notifications]").click()`);
   await waitForExpression(`Boolean(document.querySelector("[data-action=open-citizen-report]"))`);
   await evaluate(`document.querySelector("[data-action=open-citizen-report]").click()`);
   await waitForExpression(`document.querySelector(".citizen-timeline")?.textContent.includes("已修复测试设施") && !document.querySelector(".modal-backdrop")`);
-  console.log("Checking citizen points redemption...");
-  await evaluate(`document.querySelector('[data-route="citizen-rewards"]').click()`);
-  await waitForExpression(`Boolean(document.querySelector("[data-redeem]"))`);
-  await evaluate(`document.querySelector("[data-redeem]").requestSubmit()`);
-  await waitForExpression(`document.querySelector(".citizen-feature")?.textContent.includes("待领取") && document.querySelector(".citizen-balance")?.textContent === "5"`);
-  await screenshot("17-citizen-rewards.png");
+  const citizenLayout = await evaluate(`({
+    appShell: Boolean(document.querySelector(".app-shell.role-citizen")),
+    topNavigation: Boolean(document.querySelector(".app-shell.role-citizen .sidebar .side-nav")),
+    topbar: Boolean(document.querySelector(".app-shell.role-citizen .topbar")),
+    navLabels: [...document.querySelectorAll(".app-shell.role-citizen .nav-link")].map((item) => item.textContent.trim()),
+    hasRewardRoute: Boolean(document.querySelector('[data-route="citizen-rewards"]')),
+    hasRewardText: document.body.innerText.includes("积分与兑换")
+  })`);
+  if (
+    !citizenLayout.appShell ||
+    !citizenLayout.topNavigation ||
+    !citizenLayout.topbar ||
+    citizenLayout.navLabels.length !== 2 ||
+    citizenLayout.hasRewardRoute ||
+    citizenLayout.hasRewardText
+  ) {
+    throw new Error(`Citizen workspace layout is inconsistent: ${JSON.stringify(citizenLayout)}`);
+  }
+  await screenshot("17-citizen-desktop.png");
   return citizenMobileFits;
 }
 
@@ -429,7 +440,7 @@ try {
     throw new Error(`Frontend startup failed: ${startupFailure}`);
   }
   if (process.argv.includes("--citizen-only")) {
-    console.log(JSON.stringify({ mobileFits: await checkCitizenBrowser(), reportToRedemption: true }));
+    console.log(JSON.stringify({ mobileFits: await checkCitizenBrowser(), reportFlow: true }));
   } else {
 
 
@@ -448,6 +459,8 @@ try {
     passwordPlaceholder: document.querySelector("#password")?.placeholder || "",
     passwordToggleHasIcon: Boolean(document.querySelector('[data-password-toggle="password"] svg')),
     passwordToggleText: document.querySelector('[data-password-toggle="password"]')?.textContent.trim() || "",
+    passwordHiddenIconVisible: getComputedStyle(document.querySelector('[data-password-toggle="password"] .password-icon-hidden')).display !== "none",
+    passwordVisibleIconHidden: getComputedStyle(document.querySelector('[data-password-toggle="password"] .password-icon-visible')).display === "none",
     demoCredentials: document.querySelector(".demo-credentials")?.textContent || "",
     hasLoginDescription: Boolean(document.querySelector(".login-form-head p")),
     rightHeadingSize: getComputedStyle(document.querySelector(".login-form-head h2")).fontSize,
@@ -462,7 +475,8 @@ try {
   if (!loginChecks.captchaLoaded || !loginChecks.captchaId) {
     throw new Error("Server captcha image was not rendered.");
   }
-  if (!loginChecks.passwordToggleHasIcon || loginChecks.passwordToggleText) {
+  if (!loginChecks.passwordToggleHasIcon || loginChecks.passwordToggleText ||
+      !loginChecks.passwordHiddenIconVisible || !loginChecks.passwordVisibleIconHidden) {
     throw new Error("Password visibility control should use an eye icon without text.");
   }
   if (!loginChecks.demoCredentials.includes("citizen01 / Citizen01")) {
@@ -485,7 +499,12 @@ try {
   await command("Input.dispatchKeyEvent", {type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9});
   if (!(await evaluate(`document.activeElement.id === "password"`))) throw new Error("Keyboard tab order is incorrect.");
   await evaluate(`document.querySelector('[data-password-toggle="password"]').click()`);
-  if (!(await evaluate(`document.querySelector("#password").type === "text" && document.querySelector('[data-password-toggle="password"]').dataset.visible === "true"`))) {
+  if (!(await evaluate(`
+    document.querySelector("#password").type === "text" &&
+    document.querySelector('[data-password-toggle="password"]').dataset.visible === "true" &&
+    getComputedStyle(document.querySelector('[data-password-toggle="password"] .password-icon-visible')).display !== "none" &&
+    getComputedStyle(document.querySelector('[data-password-toggle="password"] .password-icon-hidden')).display === "none"
+  `))) {
     throw new Error("Password visibility control failed.");
   }
   await evaluate(`document.querySelector('[data-password-toggle="password"]').click()`);
@@ -493,7 +512,7 @@ try {
   const identityChecks = [];
   for (const [key, expectedRole, expectedHome, expectedNav, expectedPosition] of [
     ["leader", "leader", "#leader-dashboard", 3, null],
-    ["ops", "operations", "#ops-dashboard", 7, null],
+    ["ops", "operations", "#ops-dashboard", 6, null],
     ["field", "field", "#field-tasks", 3, "pilot"],
     ["rectifier", "field", "#field-tasks", 3, "rectifier"],
   ]) {
@@ -1389,7 +1408,7 @@ try {
         identities: identityChecks,
         registerUi: registerUiChecks,
         registerSubmit: registerSubmitChecks,
-        citizenFlow: { mobileFits: citizenMobileFits, reportToRedemption: true },
+        citizenFlow: { mobileFits: citizenMobileFits, reportFlow: true },
         captchaValidation: captchaError,
         actualLogin,
         leader: leaderChecks,

@@ -75,7 +75,6 @@ export const ROLE_META = {
       { id: "ops-workorders", label: "工单管理", icon: "单" },
       { id: "ops-verification", label: "整改验收", icon: "验" },
       { id: "ops-citizen-reports", label: "群众上报", icon: "报" },
-      { id: "ops-citizen-rewards", label: "积分与兑换", icon: "兑" },
     ],
   },
   field: {
@@ -97,14 +96,13 @@ export const ROLE_META = {
   },
   citizen: {
     key: "citizen", short: "众", label: "群众", title: "群众服务",
-    description: "拍照上报、进度反馈与积分兑换",
+    description: "拍照上报、进度反馈与通知",
     username: "citizen01",
     defaultPassword: "Citizen01",
     home: "citizen-new",
     nav: [
       { id: "citizen-new", label: "我要上报", icon: "报" },
       { id: "citizen-reports", label: "我的上报", icon: "查" },
-      { id: "citizen-rewards", label: "积分与兑换", icon: "兑" },
     ],
   },
 };

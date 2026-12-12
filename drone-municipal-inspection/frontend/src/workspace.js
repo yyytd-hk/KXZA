@@ -5,7 +5,7 @@ export const WORKSPACES = {
   operations: { name: "业务运营", focus: "安排巡检，复核问题，派单验收", scope: "巡检目标、事件判断、整改工单", handoff: "采集交给飞手，整改交给责任部门", deliverable: "明确的任务、工单与验收结论" },
   pilot: { name: "巡检飞手", focus: "规划航线，执行巡检，提交证据", scope: "任务池与本人巡检、按需复检", handoff: "采集资料交给业务运营复核", deliverable: "现场照片、视频与采集记录" },
   rectifier: { name: "部门整改人员", focus: "处理本部门问题，提交整改结果", scope: "本部门整改工单与处置记录", handoff: "整改证据交给业务运营验收", deliverable: "整改说明与前后对比证据" },
-  citizen: { name: "群众", focus: "上报身边的市政问题", scope: "本人的上报、反馈与兑换记录", handoff: "上报内容交由业务运营受理", deliverable: "问题说明、位置与现场照片" },
+  citizen: { name: "群众", focus: "上报身边的市政问题", scope: "本人的上报、处理进度与反馈记录", handoff: "上报内容交由业务运营受理", deliverable: "问题说明、位置与现场照片" },
 };
 
 export function navigationPages(meta) {
