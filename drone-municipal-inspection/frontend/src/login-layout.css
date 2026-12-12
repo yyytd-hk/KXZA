@@ -27,9 +27,9 @@ html:has(.login-page) { min-width: 320px; }
   aspect-ratio: 779 / 420;
   top: auto;
   right: auto;
-  left: 50%;
+  left: 0;
   bottom: 84px;
-  transform: translateX(-50%);
+  transform: none;
   pointer-events: none;
   opacity: 0.84;
   background: url("../assets/drone-hero.png") center / contain no-repeat;
