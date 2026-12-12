@@ -22,6 +22,7 @@ function startServer() {
       KXZA_PORT: String(port),
       KXZA_DATA_DIR: dataDirectory,
       KXZA_SEED_DEMO: "true",
+      KXZA_STAFF_REGISTRATION_CODE: "BackendSmokeStaff01",
     },
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
@@ -109,6 +110,7 @@ async function registerAccount({
   name,
   department,
   fieldPosition = null,
+  registrationCode = role === "citizen" ? undefined : "BackendSmokeStaff01",
 }) {
   cookie = "";
   const captcha = await request("/api/auth/captcha", { cache: "no-store" });
@@ -122,6 +124,7 @@ async function registerAccount({
       department,
       role,
       fieldPosition,
+      registrationCode,
       captchaId: captcha.captchaId,
       captchaCode,
     }),
@@ -131,6 +134,123 @@ async function registerAccount({
 async function logout() {
   await request("/api/auth/logout", { method: "POST" });
   cookie = "";
+}
+
+async function checkCitizenFlow() {
+  const post = (path, body, method = "POST") => request(path, { method, body: JSON.stringify(body) });
+  const base = "/api/citizen";
+  const png = new Blob([Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jSmcAAAAASUVORK5CYII=", "base64")], { type: "image/png" });
+  const submit = (key, photo = png) => {
+    const form = new FormData();
+    form.append("requestKey", key);
+    form.append("category", "公共设施");
+    form.append("description", "行人道旁设施损坏");
+    form.append("location", "测试路口");
+    form.append("photos", photo, "fixture.png");
+    return request(base + "/reports", { method: "POST", body: form });
+  };
+  const rejectStatus = (promise, status, pattern) =>
+    assert.rejects(promise, (error) => error.status === status && (!pattern || pattern.test(error.message)));
+
+  await rejectStatus(registerAccount({
+    role: "operations", username: "uninvitedops", password: "Citizen01",
+    name: "未获授权的注册", registrationCode: "",
+  }), 403, /注册码/);
+  await registerAccount({ role: "citizen", username: "citizenqa01", password: "Citizen01", name: "上报群众" });
+  await login("citizen", "citizenqa01", "Citizen01");
+  const firstCookie = cookie;
+  await rejectStatus(request("/api/operations/dashboard"), 403);
+  await rejectStatus(submit("invalid-photo-key", new Blob(["fake"], { type: "image/png" })), 400);
+  const initial = await submit("first-report-key-1");
+  const second = await submit("second-report-key-2");
+  assert.equal((await submit("first-report-key-1")).id, initial.id);
+  const firstPath = base + "/reports/" + initial.id;
+  const secondPath = base + "/reports/" + second.id;
+  const photoUrl = (await request(firstPath)).photos[0].url;
+  assert.equal((await fetch(baseUrl + photoUrl, { headers: { Cookie: cookie } })).status, 200);
+  await rejectStatus(post(firstPath + "/review", { action: "accept" }), 403);
+
+  await registerAccount({ role: "citizen", username: "citizenqa02", password: "Citizen02", name: "其他群众" });
+  const secondCookie = cookie;
+  await rejectStatus(request(firstPath), 404);
+  await rejectStatus(request(photoUrl), 404);
+  assert.equal((await request(base + "/reports")).reports.length, 0);
+
+  await login("operations", "operator01", "Operator01");
+  const operatorCookie = cookie;
+  assert.equal((await request(base + "/queue")).pending, 2);
+  assert.equal((await request(base + "/reports?status=")).reports.length, 2);
+  assert.equal((await request(base + "/reports?status=pending")).reports.length, 2);
+  assert.equal((await fetch(baseUrl + photoUrl, { headers: { Cookie: cookie } })).status, 200);
+  await post(base + "/settings", { reportReward: 12 }, "PATCH");
+  const reward = await post(base + "/rewards", { name: "测试周边", pickup: "测试服务台", cost: 8, stock: 1, active: true });
+  const redeem = (requestKey) => post(base + "/redemptions", { rewardId: reward.id, requestKey });
+  await post(firstPath + "/review", { action: "note", internalNote: "仅运营可见的测试备注" });
+  await post(firstPath + "/review", { action: "supplement", message: "请补充具体位置" });
+  cookie = firstCookie;
+  assert.ok((await request("/api/notifications?status=unread")).some((item) => item.resourceId === initial.id));
+  const supplement = new FormData();
+  supplement.append("requestKey", "supplement-key-001");
+  supplement.append("message", "测试路口东侧");
+  assert.equal((await request(firstPath + "/supplement", { method: "POST", body: supplement })).status, "pending");
+  assert.equal((await request(firstPath + "/supplement", { method: "POST", body: supplement })).status, "pending");
+  await rejectStatus(redeem("insufficient-points-key"), 409, /积分余额不足/);
+
+  cookie = operatorCookie;
+  await post(firstPath + "/review", { action: "accept" });
+  await post(firstPath + "/review", { action: "complete", message: "设施已修复" });
+  await rejectStatus(post(firstPath + "/review", { action: "complete", message: "重复办结" }), 409);
+  await post(secondPath + "/review", { action: "accept" });
+  const linked = await post(secondPath + "/review", {
+    action: "createWorkOrder", department: "市政设施部门", priority: "S1", title: "群众上报测试整改",
+  });
+  const workPath = "/api/work-orders/" + linked.workOrderId;
+  await rejectStatus(post(workPath + "/close", {}), 409);
+  await rejectStatus(post(workPath + "/verify-evidence", { decision: "PASS" }), 409);
+  await login("field", "rectifier01", "Rectify01");
+  await post(workPath + "/accept", {});
+  const evidence = new FormData();
+  evidence.append("file", png, "after.png");
+  evidence.append("workOrderId", linked.workOrderId);
+  evidence.append("longitude", "121.4737");
+  evidence.append("latitude", "31.23042");
+  evidence.append("captureSource", "APP_CAMERA");
+  const file = await request("/api/files/evidence", { method: "POST", body: evidence });
+  await post(workPath + "/rectification", { note: "整改完成", evidenceFileIds: [file.fileId], captureSource: "APP_CAMERA" });
+  cookie = operatorCookie;
+  await post(workPath + "/verify-evidence", { decision: "PASS", comment: "内部验收文字" });
+
+  cookie = firstCookie;
+  const finished = await request(firstPath);
+  assert.equal(finished.status, "completed");
+  assert.ok(finished.history.some((item) => item.message === "设施已修复"));
+  assert.equal(finished.internalNote, undefined);
+  const synced = await request(secondPath);
+  assert.equal(synced.status, "completed");
+  assert.match(synced.history.at(-1).message, /验收/);
+  assert.ok(!JSON.stringify(synced).includes("内部验收文字"));
+  const wallet = await request(base + "/wallet");
+  assert.equal(wallet.balance, 24);
+  assert.equal(wallet.entries.filter((entry) => entry.kind === "report").length, 2);
+  const [order, retry] = await Promise.all([redeem("same-redemption-key-1"), redeem("same-redemption-key-1")]);
+  assert.equal(order.id, retry.id);
+  assert.equal((await request(base + "/wallet")).balance, 16);
+  await rejectStatus(redeem("out-of-stock-key-01"), 409, /库存不足/);
+  await rejectStatus(post(base + "/redemptions/" + order.id, { action: "cancel" }, "PATCH"), 403);
+  cookie = secondCookie;
+  assert.equal((await request(base + "/redemptions")).length, 0);
+
+  cookie = operatorCookie;
+  await post(base + "/redemptions/" + order.id, { action: "cancel" }, "PATCH");
+  await rejectStatus(post(base + "/redemptions/" + order.id, { action: "cancel" }, "PATCH"), 409);
+  cookie = firstCookie;
+  assert.equal((await request(base + "/wallet")).balance, 24);
+  const next = await redeem("successful-redemption-02");
+  cookie = operatorCookie;
+  await post(base + "/redemptions/" + next.id, { action: "collect" }, "PATCH");
+  cookie = firstCookie;
+  assert.equal((await request(base + "/redemptions")).find((item) => item.id === next.id).status, "collected");
+  return "上报、补充、运营办结、关联工单验收、通知、隔离、积分幂等、兑换和退款通过";
 }
 
 const server = startServer();
@@ -403,7 +523,12 @@ try {
   assert.equal(telemetryCode, "TELEMETRY_NOT_READY");
 
   await logout();
+  await assert.rejects(
+    login("leader", "rectifier01", "Rectify01"),
+    (error) => error.code === "INVALID_CREDENTIALS",
+  );
   await login("field", "rectifier01", "Rectify01");
+  await assert.rejects(request("/api/leader/dashboard"), (error) => error.status === 403);
   const rectifierOrders = await request("/api/work-orders");
   assert.ok(rectifierOrders.length >= 1);
   assert.ok(rectifierOrders.every((item) => item.department === "市政设施部门"));
@@ -499,6 +624,10 @@ try {
   assert.match(backup.fileName, /^kxza-backup-.*\.db$/);
   assert.ok(backup.size > 0);
 
+  const leaderCookie = cookie;
+  const citizenFlow = await checkCitizenFlow();
+  cookie = leaderCookie;
+
   await stopServer(server);
   const restartedServer = startServer();
   server.stdout.destroy();
@@ -516,6 +645,7 @@ try {
     JSON.stringify(
       {
         passed: true,
+        citizenFlow,
         health,
         taskId: task.id,
         routeId: route.id,

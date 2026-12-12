@@ -1,4 +1,6 @@
-import { api, getPasswordRuleText, validatePassword } from "./api.js";
+import { navigationPages, activeNavigation, workspaceMarkup, handoffMarkup, taskHandoff, workOrderHandoff } from "./workspace.js";
+import { api, getPasswordRuleText, request, validatePassword } from "./api.js";
+import { mountCitizenFeature } from "./citizen.js";
 import {
   APPROVALS,
   DEPARTMENT_OPTIONS,
@@ -46,6 +48,9 @@ let selectedRole = "leader";
 let selectedRegisterRole = "field";
 let selectedFieldPosition = "pilot";
 let authMode = "login";
+let citizenPending = 0;
+let citizenReportToOpen = null;
+let closeNotifications = null;
 let captchaId = "";
 let pendingMapFile = null;
 let pendingMapPreview = null;
@@ -72,7 +77,7 @@ function getWorkspaceMeta(user) {
   return {
     ...base,
     title: position.label,
-    label: `现场执行 · ${position.label}`,
+    label: position.label,
     description: position.description,
     home: position.home,
     nav: position.nav,
@@ -115,11 +120,12 @@ function getRoleForPage(pageId) {
   if (pageId?.startsWith("leader-")) return "leader";
   if (pageId?.startsWith("ops-")) return "operations";
   if (pageId?.startsWith("field-")) return "field";
+  if (pageId?.startsWith("citizen-")) return "citizen";
   return null;
 }
 
 function getPageTitle(roleMeta, pageId) {
-  return roleMeta.nav.find((item) => item.id === pageId)?.label || "工作台";
+  return navigationPages(roleMeta).find((item) => item.id === pageId)?.label || "工作台";
 }
 
 async function refreshCaptcha() {
@@ -149,13 +155,11 @@ async function refreshCaptcha() {
 }
 
 function renderLogin(errorMessage = "") {
-  const availableRoleKeys =
-    authMode === "login"
-      ? ["leader", "operations", "field"]
-      : ["leader", "operations", "field"];
+  const availableRoleKeys = ["leader", "operations", "field", "citizen"];
   const activeRoleKey = authMode === "login" ? selectedRole : selectedRegisterRole;
   const role = ROLE_META[activeRoleKey];
   const registrationDepartment = (() => {
+    if (selectedRegisterRole === "citizen") return { fixed: "群众", options: [] };
     if (selectedRegisterRole === "leader") {
       return { fixed: "城市运行管理中心", options: [] };
     }
@@ -200,7 +204,7 @@ function renderLogin(errorMessage = "") {
         <div class="login-form-wrap">
           <header class="login-form-head">
             <h2>${authMode === "login" ? "登录空巡城安" : "创建平台账户"}</h2>
-            ${authMode === "register" ? "<p>三类身份均可注册；业务运营、飞手和整改岗位的所属部门由系统按身份限定。</p>" : ""}
+            ${authMode === "register" ? "<p>群众可自助注册；工作人员需要注册码。</p>" : ""}
           </header>
 
           <div class="auth-mode-switch" role="tablist" aria-label="登录或注册">
@@ -251,6 +255,14 @@ function renderLogin(errorMessage = "") {
                       `
                       : ""
                   }
+                  ${selectedRegisterRole !== "citizen" ? `
+                    <div class="form-field">
+                      <label for="registration-code">工作人员注册码</label>
+                      <div class="input-shell">
+                        <input id="registration-code" name="registrationCode" type="password" autocomplete="off" required />
+                      </div>
+                    </div>
+                  ` : ""}
                   <div class="form-field">
                     <label for="department">所属部门</label>
                     <div class="input-shell">
@@ -320,7 +332,7 @@ function renderLogin(errorMessage = "") {
           </form>
 
           ${
-            authMode === "login"
+            authMode === "login" && backendHealth?.demoAccounts
               ? `
                 <div class="demo-credentials">
                   <strong>演示账号：</strong>
@@ -328,12 +340,12 @@ function renderLogin(errorMessage = "") {
                   · 部门整改 <b>rectifier01 / Rectify01</b>
                 </div>
               `
-              : `
+              : authMode === "register" ? `
                 <div class="demo-credentials">
                   <strong>注册说明：</strong>
                   账号 4-24 位，以英文字母开头；密码规则与服务端一致；注册成功后自动登录。
                 </div>
-              `
+              ` : ""
           }
         </div>
       </section>
@@ -431,6 +443,7 @@ function bindLoginEvents() {
           password,
           role: selectedRegisterRole,
           fieldPosition,
+          registrationCode: form.elements.registrationCode?.value,
           captchaId,
           captchaCode: captcha,
         });
@@ -492,7 +505,7 @@ function renderAppShell(pageId) {
   const role = session.user.role;
   const roleMeta = getWorkspaceMeta(session.user);
   const allowedPage =
-    getRoleForPage(pageId) === role && roleMeta.nav.some((item) => item.id === pageId)
+    getRoleForPage(pageId) === role && navigationPages(roleMeta).some((item) => item.id === pageId)
       ? pageId
       : roleMeta.home;
 
@@ -503,6 +516,11 @@ function renderAppShell(pageId) {
 
   const pageTitle = getPageTitle(roleMeta, allowedPage);
   document.title = `${pageTitle}｜空巡城安`;
+
+  if (role === "citizen") {
+    renderCitizenShell(roleMeta, allowedPage);
+    return;
+  }
 
   app.innerHTML = `
     <div class="app-shell role-${role}">
@@ -519,9 +537,10 @@ function renderAppShell(pageId) {
           ${roleMeta.nav
             .map(
               (item) => `
-                <button class="nav-link ${item.id === allowedPage ? "active" : ""}" data-route="${item.id}">
+                <button class="nav-link ${item === activeNavigation(roleMeta, allowedPage) ? "active" : ""}" data-route="${item.id}">
                   <span class="nav-icon">${item.icon}</span>
                   <span>${item.label}</span>
+                  ${item.id === "ops-citizen-reports" ? `<b class="citizen-queue-count" aria-label="待受理数量">${citizenPending}</b>` : ""}
                 </button>
               `,
             )
@@ -531,12 +550,12 @@ function renderAppShell(pageId) {
           <strong>当前权限边界</strong>
           ${
             role === "leader"
-              ? "风险督办 · 重大审批 · 成效查看"
+              ? "重点督办 · 重大审批 · 成效查看"
               : role === "operations"
-                ? "ROI 规则 · 事件复核 · 派单验收"
+                ? "巡检调度 · 事件复核 · 派单验收"
                 : session.user.fieldPosition === "rectifier"
                   ? "本部门工单 · 现场取证 · 验收结果"
-                  : "任务接单 · 航线设计 · 飞行执行"
+                  : "巡检接单 · 航线规划 · 证据采集"
           }
         </div>
       </header>
@@ -573,15 +592,71 @@ function renderAppShell(pageId) {
             </div>
           </div>
         </header>
-        <main class="content">${renderPage(role, allowedPage)}</main>
+        <main class="content">${workspaceMarkup(session.user, roleMeta, allowedPage)}${renderPage(role, allowedPage)}</main>
       </div>
     </div>
   `;
 
   mountFieldPage(allowedPage, { toast });
+  mountCitizenPage(allowedPage);
+}
+
+function renderCitizenShell(meta, page) {
+  app.innerHTML = `<div class="citizen-shell">
+    <header class="citizen-header">
+      <div><strong>空巡城安</strong><span>群众服务</span></div>
+      <div class="citizen-actions">
+        <button type="button" class="secondary-btn" data-action="open-notifications">通知
+          <b id="notification-count" class="${unreadNotifications ? "" : "hidden"}">${unreadNotifications}</b>
+        </button>
+        <button type="button" class="secondary-btn" data-action="logout">退出</button>
+      </div>
+    </header>
+    <nav class="citizen-nav" aria-label="群众服务导航">
+      ${meta.nav.map((item) => `<button type="button" data-route="${item.id}" ${item.id === page ? 'aria-current="page"' : ""}>${item.label}</button>`).join("")}
+    </nav>
+    <main class="citizen-feature" id="citizen-feature" aria-label="${getPageTitle(meta, page)}"></main>
+  </div>`;
+  mountCitizenPage(page);
+}
+
+function mountCitizenPage(page) {
+  if (!document.querySelector("#citizen-feature")) return;
+  const reportId = page.endsWith("-reports") ? citizenReportToOpen : null;
+  if (reportId) citizenReportToOpen = null;
+  mountCitizenFeature(page, {
+    toast, reportId, getLocation: readCurrentLocation,
+    refresh: () => void refreshCitizenIndicators(),
+  });
+}
+
+async function refreshCitizenIndicators() {
+  const user = session?.user;
+  if (!user || !["operations", "citizen"].includes(user.role)) return;
+  try {
+    const [unread, queue] = await Promise.all([
+      api.getNotifications("unread"),
+      user.role === "operations" ? request("/api/citizen/queue") : null,
+    ]);
+    if (session?.user.id !== user.id) return;
+    unreadNotifications = unread.length;
+    const count = document.querySelector("#notification-count");
+    if (count) {
+      count.textContent = unreadNotifications;
+      count.classList.toggle("hidden", !unreadNotifications);
+    }
+    if (queue) {
+      citizenPending = queue.pending;
+      const badge = document.querySelector(".citizen-queue-count");
+      if (badge) badge.textContent = citizenPending;
+    }
+  } catch {
+    // Existing screens remain usable if the indicators cannot refresh.
+  }
 }
 
 function renderPage(role, pageId) {
+  if (pageId.startsWith("ops-citizen-")) return '<section id="citizen-feature" class="citizen-feature"></section>';
   if (role === "leader") return renderLeaderPage(pageId);
   if (role === "operations") return renderOperationsPage(pageId);
   return renderFieldPage(pageId, {
@@ -597,6 +672,10 @@ function replaceArray(target, nextItems) {
 
 async function hydrateDomainData(user) {
   const role = user.role;
+  if (role === "citizen" || (role === "operations" && getCurrentPage()?.startsWith("ops-citizen-"))) {
+    await refreshCitizenIndicators();
+    return;
+  }
   if (role === "leader") {
     const [dashboard, approvals, unread] = await Promise.all([
       api.getLeaderDashboard(),
@@ -666,6 +745,7 @@ async function render() {
     return;
   }
   renderAppShell(getCurrentPage() || getWorkspaceMeta(session.user).home);
+  if (session.user.role === "operations") void refreshCitizenIndicators();
 }
 
 function openPasswordModal() {
@@ -863,6 +943,7 @@ async function openTaskDetailModal(taskId) {
           <h3>${escapeHtml(task.title)}</h3>
           <p>${escapeHtml(task.id)} · ${escapeHtml(task.region)}</p>
         </div>
+        ${handoffMarkup(taskHandoff(task))}
         <div class="detail-list">
           <div class="detail-row"><span>任务类型</span><b>${escapeHtml(task.type)}</b></div>
           <div class="detail-row"><span>触发来源</span><b>${escapeHtml(task.source)}</b></div>
@@ -984,6 +1065,7 @@ async function openWorkOrderDetailModal(workOrderId) {
           <h3>${escapeHtml(workOrder.title)}</h3>
           <p>${escapeHtml(workOrder.id)} · ${escapeHtml(workOrder.department)} · ${escapeHtml(workOrder.owner)}</p>
         </div>
+        ${handoffMarkup(workOrderHandoff(workOrder))}
         <div class="detail-list">
           <div class="detail-row"><span>处置期限</span><b>${escapeHtml(workOrder.deadline)}</b></div>
           <div class="detail-row"><span>整改说明</span><b>${escapeHtml(workOrder.note || "尚未提交")}</b></div>
@@ -1009,7 +1091,7 @@ async function openWorkOrderDetailModal(workOrderId) {
 async function openNotificationsModal() {
   const items = await api.getNotifications();
   unreadNotifications = items.filter((item) => item.status === "unread").length;
-  openModal(
+  closeNotifications = openModal(
     `
       <div class="modal-head">
         <h3>通知中心</h3>
@@ -1027,6 +1109,11 @@ async function openNotificationsModal() {
                         <p>${escapeHtml(item.message)}</p>
                         <span>${escapeHtml(formatDateTime(item.createdAt))}</span>
                       </div>
+                      ${
+                        item.resourceType === "citizen_report"
+                          ? `<button class="link-btn" data-action="open-citizen-report" data-report="${escapeHtml(item.resourceId)}" data-id="${escapeHtml(item.id)}">查看上报</button>`
+                          : ""
+                      }
                       ${
                         item.status === "unread"
                           ? `<button class="link-btn" data-action="read-notification" data-id="${escapeHtml(item.id)}">标为已读</button>`
@@ -1418,6 +1505,10 @@ function openRectificationModal() {
     WORK_ORDERS.find((item) => item.id === activeRectificationWorkOrderId) ||
     WORK_ORDERS.find((item) => item.column !== "closed") ||
     WORK_ORDERS[0];
+  if (!workOrder || !["todo", "doing"].includes(workOrder.column)) {
+    toast("当前工单已提交或已关闭，请查看处理进度。", "info");
+    return;
+  }
   if (workOrder?.id) {
     activeRectificationWorkOrderId = workOrder.id;
   }
@@ -1464,6 +1555,7 @@ function openRectificationModal() {
           });
           close();
           toast("整改证据已提交，等待业务运营验收", "success");
+          await render();
         });
       },
     },
@@ -1780,9 +1872,18 @@ function bindGlobalActions() {
     if (action === "logout") {
       await api.logout().catch(() => {});
       clearSession();
+      citizenReportToOpen = null;
       toast("已安全退出", "info");
       window.location.hash = "";
       renderLogin();
+      return;
+    }
+
+    if (action === "open-citizen-report") {
+      await api.markNotificationRead(actionButton.dataset.id);
+      citizenReportToOpen = actionButton.dataset.report;
+      closeNotifications?.();
+      navigate(session.user.role === "citizen" ? "citizen-reports" : "ops-citizen-reports");
       return;
     }
 
@@ -2115,6 +2216,10 @@ function bindGlobalActions() {
 }
 
 window.addEventListener("hashchange", () => void render());
+window.addEventListener("focus", () => void refreshCitizenIndicators());
+window.setInterval(() => {
+  if (!document.hidden) void refreshCitizenIndicators();
+}, 45000);
 
 async function bootstrap() {
   bindGlobalActions();

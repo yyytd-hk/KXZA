@@ -48,9 +48,9 @@ export const ROLE_META = {
     defaultPassword: "Manager01",
     home: "leader-dashboard",
     nav: [
-      { id: "leader-dashboard", label: "治理驾驶舱", icon: "驾" },
-      { id: "leader-risks", label: "风险督办", icon: "督" },
-      { id: "leader-approvals", label: "重大事项审批", icon: "审" },
+      { id: "leader-dashboard", label: "治理总览", icon: "览" },
+      { id: "leader-risks", label: "重点督办", icon: "督" },
+      { id: "leader-approvals", label: "重大审批", icon: "审" },
     ],
   },
   operations: {
@@ -63,13 +63,19 @@ export const ROLE_META = {
     defaultPassword: "Operator01",
     home: "ops-dashboard",
     nav: [
-      { id: "ops-dashboard", label: "运营工作台", icon: "台" },
-      { id: "ops-roi", label: "ROI 与规则", icon: "域" },
-      { id: "ops-tasks", label: "巡检任务", icon: "任" },
-      { id: "ops-events", label: "动态事件地图", icon: "图" },
-      { id: "ops-review", label: "事件复核", icon: "核" },
-      { id: "ops-workorders", label: "工单中心", icon: "单" },
+      { id: "ops-dashboard", label: "待办工作台", icon: "台" },
+      { id: "ops-tasks", label: "巡检调度", icon: "调", children: [
+        { id: "ops-tasks", label: "任务派发" },
+        { id: "ops-roi", label: "巡检区域与规则" },
+      ] },
+      { id: "ops-review", label: "事件复核", icon: "核", children: [
+        { id: "ops-review", label: "问题复核" },
+        { id: "ops-events", label: "事件地图与图层" },
+      ] },
+      { id: "ops-workorders", label: "工单管理", icon: "单" },
       { id: "ops-verification", label: "整改验收", icon: "验" },
+      { id: "ops-citizen-reports", label: "群众上报", icon: "报" },
+      { id: "ops-citizen-rewards", label: "积分与兑换", icon: "兑" },
     ],
   },
   field: {
@@ -89,19 +95,31 @@ export const ROLE_META = {
       { id: "field-rectify", label: "整改反馈", icon: "改" },
     ],
   },
+  citizen: {
+    key: "citizen", short: "众", label: "群众", title: "群众服务",
+    description: "拍照上报、进度反馈与积分兑换",
+    username: "", home: "citizen-new",
+    nav: [
+      { id: "citizen-new", label: "我要上报", icon: "报" },
+      { id: "citizen-reports", label: "我的上报", icon: "查" },
+      { id: "citizen-rewards", label: "积分与兑换", icon: "兑" },
+    ],
+  },
 };
 
 export const FIELD_POSITION_META = {
   pilot: {
     key: "pilot",
-    label: "飞手",
+    label: "巡检飞手",
     description: "接单、航线设计、飞行执行与执行记录",
     home: "field-tasks",
     nav: [
-      { id: "field-tasks", label: "我的任务", icon: "任" },
-      { id: "field-route", label: "航线设计", icon: "线" },
-      { id: "field-flight", label: "飞行执行", icon: "飞" },
-      { id: "field-records", label: "执行记录", icon: "录" },
+      { id: "field-tasks", label: "我的巡检", icon: "巡" },
+      { id: "field-route", label: "航线与执行", icon: "飞", children: [
+        { id: "field-route", label: "航线设计" },
+        { id: "field-flight", label: "飞行执行" },
+      ] },
+      { id: "field-records", label: "采集记录", icon: "录" },
     ],
   },
   rectifier: {
@@ -110,7 +128,7 @@ export const FIELD_POSITION_META = {
     description: "接收本部门工单并提交现场整改证据",
     home: "field-tasks",
     nav: [
-      { id: "field-tasks", label: "待整改工单", icon: "单" },
+      { id: "field-tasks", label: "我的整改", icon: "单" },
       { id: "field-rectify", label: "整改反馈", icon: "改" },
       { id: "field-rectification-records", label: "处置记录", icon: "录" },
     ],

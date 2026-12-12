@@ -148,8 +148,10 @@ export function taskCard(task, index = 0) {
       <h3>${escapeHtml(task.title)}</h3>
       <p>${escapeHtml(task.detail)}</p>
       <div class="task-meta-grid">
-        <div class="task-meta"><span>任务编号</span>${escapeHtml(task.id)}</div>
+        <div class="task-meta"><span>${task.page === "field-rectify" ? "工单编号" : "巡检编号"}</span>${escapeHtml(task.id)}</div>
         <div class="task-meta"><span>时限</span>${escapeHtml(task.deadline)}</div>
+        <div class="task-meta"><span>当前状态</span>${escapeHtml(task.status || "待确认")}</div>
+        <div class="task-meta"><span>执行负责人</span>${escapeHtml(task.owner || "待接单")}</div>
       </div>
       <div class="task-card-foot">
         ${slaText(task.deadline, task.deadlineTone)}

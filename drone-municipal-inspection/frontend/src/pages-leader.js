@@ -17,8 +17,8 @@ import {
 function leaderDashboard() {
   return `
     ${pageHead(
-      "城市治理驾驶舱",
-      "只呈现风险、处置卡点和闭环结果，不进入航线设计与飞行控制。",
+      "治理总览",
+      "关注整体成效、重点风险与跨部门卡点，推动运营落实督办要求。",
       `<button class="secondary-btn" data-action="export-report">导出日报</button>`,
     )}
     ${statCards(LEADER_STATS)}
@@ -160,7 +160,7 @@ function leaderDashboard() {
 function leaderRisks() {
   return `
     ${pageHead(
-      "风险督办",
+      "重点督办",
       "聚焦 S0/S1 高风险事项、处理卡点、责任部门与剩余时限。",
       `<button class="primary-btn" data-action="escalate-risk">批量催办</button>`,
     )}
@@ -216,7 +216,7 @@ function leaderRisks() {
 function leaderApprovals() {
   return `
     ${pageHead(
-      "重大事项审批",
+      "重大审批",
       "点击事项查看完整说明、前后对比图片、处置信息与审批时间线。",
       `<span class="status-pill status-blue">3 项待审批</span>`,
     )}

@@ -1,3 +1,4 @@
+import { workOrderHandoff } from "./workspace.js";
 import {
   EVENTS,
   OPS_STATS,
@@ -95,9 +96,9 @@ export function publishImportedMapLayer(layerId) {
 function opsDashboard() {
   return `
     ${pageHead(
-      "今日运营工作台",
-      "业务侧负责 ROI、任务目标、复核、派单与验收；不进入飞行控制和航线设计。",
-      `<button class="secondary-btn" data-route="ops-roi">新建 ROI 任务</button>
+      "待办工作台",
+      "安排巡检目标，确认发现的问题，推动责任部门整改并完成验收。",
+      `<button class="secondary-btn" data-route="ops-roi">配置巡检区域</button>
        <button class="primary-btn" data-action="create-task">创建巡检任务</button>`,
     )}
     ${statCards(OPS_STATS)}
@@ -149,7 +150,7 @@ function opsDashboard() {
 function opsRoi() {
   return `
     ${pageHead(
-      "ROI 与巡检规则",
+      "巡检区域与规则",
       "业务运营定义“检查哪里、检查什么、何时检查”，飞行路径由飞手设计。",
       `<button class="primary-btn" data-action="new-roi">框选新 ROI</button>`,
     )}
@@ -201,7 +202,7 @@ function opsRoi() {
 function opsTasks() {
   return `
     ${pageHead(
-      "巡检任务中心",
+      "巡检调度",
       "业务运营统一选择 ROI、风险等级和截止时间，下发到现场执行组；飞手在个人任务中选择接单。",
       `<button class="primary-btn" data-action="create-task">创建任务</button>`,
     )}
@@ -415,7 +416,7 @@ function opsWorkorders() {
 
   return `
     ${pageHead(
-      "工单中心",
+      "工单管理",
       "事件确认后形成具体问题工单，按责任部门、区域、类别与时限派发；S0/S1 始终显示时限和超期风险。",
       `<button class="primary-btn" data-action="dispatch-workorder">新建派单</button>`,
     )}
@@ -449,6 +450,7 @@ function opsWorkorders() {
                       </div>
                       <h4>${escapeHtml(order.title)}</h4>
                       <p>${escapeHtml(order.id)} · ${escapeHtml(order.department)} · ${escapeHtml(order.owner)}</p>
+                      <div class="card-handoff"><b>${escapeHtml(order.status)}</b><span>当前负责：${escapeHtml(workOrderHandoff(order).owner)}</span><span>下一步：${escapeHtml(workOrderHandoff(order).action)}</span></div>
                     </article>
                   `,
                 )

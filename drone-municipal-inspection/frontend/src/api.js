@@ -52,7 +52,7 @@ export function getPasswordRuleText() {
   return "不少于 6 位，必须同时包含英文字母和数字，且只允许英文字母和数字";
 }
 
-async function request(path, options = {}) {
+export async function request(path, options = {}) {
   const headers = new Headers(options.headers || {});
   const isFormData = options.body instanceof FormData;
   if (options.body && !isFormData && !headers.has("Content-Type")) {
@@ -105,6 +105,7 @@ export const api = {
     fieldPosition,
     captchaId,
     captchaCode,
+    registrationCode,
   }) {
     return request(API_ENDPOINTS.register, {
       method: "POST",
@@ -117,6 +118,7 @@ export const api = {
         fieldPosition,
         captchaId,
         captchaCode,
+        registrationCode,
       }),
     });
   },

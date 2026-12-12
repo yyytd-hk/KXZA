@@ -524,13 +524,16 @@ function fieldTaskPayload(user) {
       .map((row) => ({
         id: row.id,
         title: row.title,
-        kind: "整改任务",
+        kind: "整改工单",
+        status: row.status,
+        owner: row.owner,
+        department: row.department,
         kindTone: "orange",
         priority: row.priority,
         deadline: row.deadline,
         deadlineTone: row.deadline_tone,
         detail: `${row.department} · ${row.owner}`,
-        action: row.board_column === "todo" ? "接单整改" : "立即反馈",
+        action: row.board_column === "todo" ? "接单整改" : row.board_column === "review" ? "查看验收进度" : "提交整改反馈",
         page: "field-rectify",
       }));
   }
@@ -547,6 +550,8 @@ function fieldTaskPayload(user) {
     id: row.id,
     title: row.title,
     kind: "飞行任务",
+    status: row.status,
+    owner: row.owner,
     kindTone: "blue",
     priority: row.priority,
     deadline: row.deadline,
@@ -1425,6 +1430,10 @@ function handleWorkOrderRoutes({
 
     if (action === "verify-evidence") {
       const user = requireRoles(currentUser, ["operations"]);
+      const citizenReport = db.prepare("SELECT 1 FROM citizen_reports WHERE work_order_id = ?").get(workOrderId);
+      if (citizenReport && (workOrder.board_column !== "review" || !workOrder.submitted_at || workOrder.status === "待管理确认")) {
+        throw new BusinessApiError(409, "关联群众上报的工单必须提交整改后才能验收", "CITIZEN_WORK_ORDER_NOT_READY");
+      }
       const decision = String(body.decision || "").toUpperCase();
       const method = String(body.method || "PHOTO").toUpperCase();
       if (!["PASS", "RETURN", "ONSITE_REVIEW", "UAV_RECHECK"].includes(decision)) {
@@ -1569,6 +1578,10 @@ function handleWorkOrderRoutes({
 
     if (action === "close") {
       requireRoles(currentUser, ["leader", "operations"]);
+      const activeCitizenReport = db.prepare("SELECT 1 FROM citizen_reports WHERE work_order_id = ? AND status = 'processing'").get(workOrderId);
+      if (activeCitizenReport) {
+        throw new BusinessApiError(409, "关联群众上报的工单须通过正式验收后关闭", "CITIZEN_WORK_ORDER_REQUIRES_VERIFICATION");
+      }
       if (workOrder.priority === "S0" && currentUser.user.role !== "leader") {
         throw new BusinessApiError(
           403,

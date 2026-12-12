@@ -6,8 +6,9 @@ import { fileURLToPath } from "node:url";
 
 const projectRoot = fileURLToPath(new URL("..", import.meta.url));
 const artifactDir = join(projectRoot, ".cache", "smoke");
-const profileDir = join(artifactDir, "chrome-profile");
-const testDataDir = join(artifactDir, "test-data");
+const runId = Date.now();
+const profileDir = join(artifactDir, `chrome-profile-${runId}`);
+const testDataDir = join(artifactDir, `test-data-${runId}`);
 const chromeCandidates = [
   process.env.KXZA_CHROME,
   process.env.ProgramFiles &&
@@ -16,6 +17,8 @@ const chromeCandidates = [
     join(process.env["ProgramFiles(x86)"], "Google", "Chrome", "Application", "chrome.exe"),
   process.env.LOCALAPPDATA &&
     join(process.env.LOCALAPPDATA, "Google", "Chrome", "Application", "chrome.exe"),
+  process.env["ProgramFiles(x86)"] &&
+    join(process.env["ProgramFiles(x86)"], "Microsoft", "Edge", "Application", "msedge.exe"),
 ].filter(Boolean);
 const chromePath = chromeCandidates.find((candidate) => existsSync(candidate));
 if (!chromePath) {
@@ -23,8 +26,8 @@ if (!chromePath) {
     "Chrome executable was not found. Set KXZA_CHROME to a local Chrome path.",
   );
 }
-const appPort = 4174;
-const debugPort = 9333;
+const appPort = 4800 + Math.floor(Math.random() * 400);
+const debugPort = 9400 + Math.floor(Math.random() * 400);
 const baseUrl = `http://127.0.0.1:${appPort}`;
 
 await mkdir(artifactDir, { recursive: true });
@@ -37,6 +40,8 @@ const serverProcess = spawn(process.execPath, [join(projectRoot, "server.mjs")],
     KXZA_PORT: String(appPort),
     KXZA_HOST: "127.0.0.1",
     KXZA_DATA_DIR: testDataDir,
+    KXZA_SEED_DEMO: "true",
+    KXZA_STAFF_REGISTRATION_CODE: "BrowserSmokeStaff01",
   },
   stdio: "ignore",
 });
@@ -46,7 +51,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function waitForUrl(url, attempts = 40) {
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
-      const response = await fetch(url);
+      const response = await fetch(url, { signal: AbortSignal.timeout(2000) });
       if (response.ok) return response;
     } catch {
       // Process is still starting.
@@ -121,6 +126,7 @@ const apiChecks = {};
     password: "Test123",
     role: "field",
     fieldPosition: "pilot",
+    registrationCode: "BrowserSmokeStaff01",
     captchaId: captcha.captchaId,
     captchaCode: captcha.code,
   });
@@ -166,16 +172,19 @@ const apiChecks = {};
   apiChecks.passwordChange = "passed";
 }
 
+console.log("Checking classified login and role workspaces in the browser...");
 const chrome = spawn(
   chromePath,
   [
     "--headless=new",
+    "--no-first-run",
+    "--no-default-browser-check",
     "--no-sandbox",
     "--disable-gpu",
     "--hide-scrollbars",
     `--remote-debugging-port=${debugPort}`,
     `--user-data-dir=${profileDir}`,
-    baseUrl,
+    "about:blank",
   ],
   { stdio: "ignore" },
 );
@@ -187,7 +196,14 @@ const pending = new Map();
 function command(method, params = {}) {
   return new Promise((resolve, reject) => {
     const id = ++commandId;
-    pending.set(id, { resolve, reject });
+    const timeout = setTimeout(() => {
+      pending.delete(id);
+      reject(new Error(`Browser command timed out: ${method}`));
+    }, 15000);
+    pending.set(id, {
+      resolve(value) { clearTimeout(timeout); resolve(value); },
+      reject(error) { clearTimeout(timeout); reject(error); },
+    });
     socket.send(JSON.stringify({ id, method, params }));
   });
 }
@@ -199,7 +215,7 @@ async function evaluate(expression) {
     returnByValue: true,
   });
   if (result.exceptionDetails) {
-    throw new Error(result.exceptionDetails.text || "Evaluation failed");
+    throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text || "Evaluation failed");
   }
   return result.result?.value;
 }
@@ -212,16 +228,45 @@ async function screenshot(name) {
   await writeFile(join(artifactDir, name), Buffer.from(result.data, "base64"));
 }
 
-async function waitForExpression(expression, attempts = 60) {
+const layoutChecks = [];
+async function checkLoginLayout(mode) {
+  for (const [width, height] of [[1024, 768], [1280, 800], [1440, 900], [1920, 1080], [768, 1024], [390, 844], [320, 740]]) {
+    await command("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    const layout = await evaluate(`(() => {
+      const box = (selector) => document.querySelector(selector).getBoundingClientRect();
+      const card = box(".login-form-wrap"), panel = box(".login-form-panel"), brand = box(".login-brand-panel");
+      const controls = [...document.querySelectorAll("#auth-form .input-shell, #auth-form button, .auth-mode-btn, .role-choice")];
+      return {
+        width: innerWidth, panelWidth: panel.width, brandWidth: brand.width, cardWidth: card.width,
+        panelPercent: panel.width / innerWidth * 100,
+        fits: document.documentElement.scrollWidth <= innerWidth && card.left >= 0 && card.right <= innerWidth,
+        minControlHeight: Math.min(...controls.map((element) => element.getBoundingClientRect().height)),
+        labelsValid: [...document.querySelectorAll("#auth-form label")].every((label) => Boolean(document.getElementById(label.htmlFor))),
+        passwordMasked: document.querySelector("#password").type === "password",
+        brandHidden: getComputedStyle(document.querySelector(".login-brand-panel")).display === "none"
+      };
+    })()`);
+    if (!layout.fits || layout.minControlHeight < 44 || !layout.labelsValid || !layout.passwordMasked) throw new Error(`Login usability check failed: ${JSON.stringify(layout)}`);
+    if (width >= 1024 && (layout.panelPercent < 30 || layout.panelPercent > 40 || layout.brandWidth <= layout.panelWidth || layout.cardWidth > 441)) throw new Error(`Desktop login proportions failed: ${JSON.stringify(layout)}`);
+    if (width < 1024 && (!layout.brandHidden || layout.cardWidth > 421)) throw new Error(`Mobile login layout failed: ${JSON.stringify(layout)}`);
+    layoutChecks.push({mode, ...layout});
+    await screenshot(`layout-${mode}-${width}.png`);
+  }
+  await command("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+}
+
+async function waitForExpression(expression, attempts = 200) {
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
       if (await evaluate(expression)) return;
-    } catch {
+    } catch (error) {
+      if (error.message.includes("Browser command timed out")) throw new Error("While waiting for " + expression, { cause: error });
       // The page may still be navigating.
     }
     await sleep(100);
   }
-  throw new Error(`Browser condition did not become ready: ${expression}`);
+  const state = await evaluate(`({url: location.href, title: document.title, text: document.body.innerText.slice(0, 1000)})`);
+  throw new Error(`Browser condition did not become ready: ${expression}; page: ${JSON.stringify(state)}`);
 }
 
 async function browserLogin(role, username, password, page) {
@@ -259,13 +304,96 @@ async function browserLogin(role, username, password, page) {
   await sleep(1200);
 }
 
+async function checkCitizenBrowser() {
+  console.log("Checking citizen registration and photo upload...");
+  await evaluate(`fetch("/api/auth/logout", {method:"POST"}).then(() => sessionStorage.removeItem("kxza.session"))`);
+  await command("Page.navigate", { url: baseUrl });
+  await waitForExpression(`Boolean(document.querySelector("#captcha-image")?.dataset.captchaId)`);
+  await command("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+  await evaluate(`document.querySelector('[data-auth-mode="register"]').click(); document.querySelector('[data-login-role="citizen"]').click()`);
+  await waitForExpression(`Boolean(document.querySelector("#captcha-image")?.dataset.captchaId)`);
+  await evaluate(`
+    {
+    const form = document.querySelector("#auth-form");
+    form.elements.name.value = "浏览器群众";
+    form.elements.username.value = "browsercitizen";
+    form.elements.password.value = "Citizen01";
+    form.querySelector("#confirm-password").value = "Citizen01";
+    const svg = atob(document.querySelector("#captcha-image").src.split(",")[1]);
+    document.querySelector("#captcha-input").value = [...svg.matchAll(/<text[^>]*>([^<]+)<\\/text>/g)].map(match => match[1]).join("");
+    form.requestSubmit();
+    }
+  `);
+  await waitForExpression(`location.hash === "#citizen-new" && Boolean(document.querySelector("[data-new-report] form"))`);
+  const citizenMobileFits = await evaluate(`document.documentElement.scrollWidth <= innerWidth && Boolean(document.querySelector('input[capture="environment"]'))`);
+  if (!citizenMobileFits) throw new Error("Citizen workspace overflows the mobile viewport or lacks camera input.");
+  await evaluate(`
+    {
+    const form = document.querySelector("[data-new-report] form");
+    form.elements.category.value = "公共设施";
+    form.elements.description.value = "测试的公共设施问题";
+    form.elements.location.value = "测试路东侧";
+    const file = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jSmcAAAAASUVORK5CYII="), char => char.charCodeAt(0));
+    const input = form.querySelector("input[type=file][multiple]");
+    const selection = new DataTransfer();
+    selection.items.add(new File([file], "photo.png", { type: "image/png" }));
+    input.files = selection.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  `);
+  await waitForExpression(`Boolean(document.querySelector("[data-previews] img"))`);
+  await screenshot("15-citizen-mobile-report.png");
+  await evaluate(`document.querySelector("[data-new-report] form").requestSubmit()`);
+  await waitForExpression(`document.querySelector("[data-new-report] [role=status]")?.textContent.includes("上报已提交")`);
+  console.log("Checking operations review and citizen feedback...");
+  await command("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+  await browserLogin("operations", "operator01", "Operator01", "ops-citizen-reports");
+  await waitForExpression(`Boolean(document.querySelector("[data-report-id]"))`);
+  await evaluate(`document.querySelector("[data-report-id]").click()`);
+  await waitForExpression(`Boolean(document.querySelector("[data-review]"))`);
+  await evaluate(`document.querySelector("[data-review]").requestSubmit()`);
+  await waitForExpression(`document.querySelector("[data-review] select")?.value === "complete"`);
+  await evaluate(`{ const form = document.querySelector("[data-review]"); form.elements.message.value = "已修复测试设施"; form.requestSubmit(); }`);
+  await waitForExpression(`document.querySelector(".citizen-timeline")?.textContent.includes("已修复测试设施")`);
+  await screenshot("16-operations-citizen-report.png");
+  await browserLogin("operations", "operator01", "Operator01", "ops-citizen-rewards");
+  await waitForExpression(`Boolean(document.querySelector("[data-reward]"))`);
+  await evaluate(`
+    {
+    const form = document.querySelector("[data-reward]");
+    form.closest("details").open = true;
+    form.elements.name.value = "测试周边";
+    form.elements.pickup.value = "测试服务台";
+    form.elements.cost.value = "5";
+    form.elements.stock.value = "1";
+    form.elements.active.checked = true;
+    form.requestSubmit();
+    }
+  `);
+  await waitForExpression(`document.querySelector(".citizen-feature")?.textContent.includes("测试周边")`);
+  await browserLogin("citizen", "browsercitizen", "Citizen01", "citizen-reports");
+  await waitForExpression(`Boolean(document.querySelector(".citizen-shell [data-action=open-notifications] #notification-count:not(.hidden)"))`);
+  await evaluate(`document.querySelector(".citizen-shell [data-action=open-notifications]").click()`);
+  await waitForExpression(`Boolean(document.querySelector("[data-action=open-citizen-report]"))`);
+  await evaluate(`document.querySelector("[data-action=open-citizen-report]").click()`);
+  await waitForExpression(`document.querySelector(".citizen-timeline")?.textContent.includes("已修复测试设施") && !document.querySelector(".modal-backdrop")`);
+  console.log("Checking citizen points redemption...");
+  await evaluate(`document.querySelector('[data-route="citizen-rewards"]').click()`);
+  await waitForExpression(`Boolean(document.querySelector("[data-redeem]"))`);
+  await evaluate(`document.querySelector("[data-redeem]").requestSubmit()`);
+  await waitForExpression(`document.querySelector(".citizen-feature")?.textContent.includes("待领取") && document.querySelector(".citizen-balance")?.textContent === "5"`);
+  await screenshot("17-citizen-rewards.png");
+  return citizenMobileFits;
+}
+
 try {
   await waitForUrl(`http://127.0.0.1:${debugPort}/json/version`);
-  const pages = await (
-    await fetch(`http://127.0.0.1:${debugPort}/json/list`)
-  ).json();
-  const pageInfo = pages.find((item) => item.type === "page");
-  if (!pageInfo) throw new Error("No inspectable Chrome page found.");
+  const targetResponse = await fetch(`http://127.0.0.1:${debugPort}/json/new?about:blank`, {
+    method: "PUT",
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!targetResponse.ok) throw new Error("Could not open the browser test page.");
+  const pageInfo = await targetResponse.json();
 
   socket = new WebSocket(pageInfo.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
@@ -274,6 +402,7 @@ try {
   });
   socket.onmessage = (event) => {
     const payload = JSON.parse(event.data);
+    if (payload.method === "Runtime.exceptionThrown") console.error("Browser exception:", JSON.stringify(payload.params));
     if (!payload.id) return;
     const handler = pending.get(payload.id);
     if (!handler) return;
@@ -284,6 +413,7 @@ try {
 
   await command("Page.enable");
   await command("Runtime.enable");
+  await command("Page.navigate", { url: baseUrl });
   await command("Emulation.setDeviceMetricsOverride", {
     width: 1440,
     height: 1000,
@@ -299,6 +429,11 @@ try {
   if (startupFailure) {
     throw new Error(`Frontend startup failed: ${startupFailure}`);
   }
+  if (process.argv.includes("--citizen-only")) {
+    console.log(JSON.stringify({ mobileFits: await checkCitizenBrowser(), reportToRedemption: true }));
+  } else {
+
+
 
   const loginChecks = await evaluate(`({
     title: document.title,
@@ -306,7 +441,8 @@ try {
     authModes: [...document.querySelectorAll("[data-auth-mode]")].map((item) => item.textContent.trim()),
     roleCardsAligned: (() => {
       const tops = [...document.querySelectorAll(".role-choice")].map((item) => item.getBoundingClientRect().top);
-      return Math.max(...tops) - Math.min(...tops) < 1;
+      return tops.length === 4 && Math.abs(tops[0] - tops[1]) < 1 &&
+        Math.abs(tops[2] - tops[3]) < 1 && tops[2] > tops[0];
     })(),
     captchaLoaded: Boolean(document.querySelector("#captcha-image")?.src.startsWith("data:image/svg+xml")),
     captchaId: document.querySelector("#captcha-image")?.dataset.captchaId || "",
@@ -316,7 +452,7 @@ try {
     rightLabelSize: getComputedStyle(document.querySelector(".form-field > label")).fontSize,
     rightInputSize: getComputedStyle(document.querySelector("#username")).fontSize
   })`);
-  if (loginChecks.roles.length !== 3) throw new Error("Expected 3 login identities.");
+  if (loginChecks.roles.length !== 4) throw new Error("Expected 4 login identities.");
   if (!loginChecks.roleCardsAligned) throw new Error("Identity cards are not horizontally aligned.");
   if (!loginChecks.authModes.includes("登录") || !loginChecks.authModes.includes("注册")) {
     throw new Error("Login and registration tabs are missing.");
@@ -325,9 +461,9 @@ try {
     throw new Error("Server captcha image was not rendered.");
   }
   if (
-    loginChecks.rightHeadingSize !== "54px" ||
-    loginChecks.rightLabelSize !== "20px" ||
-    loginChecks.rightInputSize !== "21px"
+    loginChecks.rightHeadingSize !== "28px" ||
+    loginChecks.rightLabelSize !== "14px" ||
+    loginChecks.rightInputSize !== "16px"
   ) {
     throw new Error(`Right-panel font scale is incorrect: ${JSON.stringify(loginChecks)}`);
   }
@@ -335,6 +471,56 @@ try {
     throw new Error("Login description should be removed.");
   }
   await screenshot("01-login.png");
+  await checkLoginLayout("login");
+  await evaluate(`document.querySelector("#username").focus()`);
+  await command("Input.dispatchKeyEvent", {type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9});
+  await command("Input.dispatchKeyEvent", {type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9});
+  if (!(await evaluate(`document.activeElement.id === "password"`))) throw new Error("Keyboard tab order is incorrect.");
+  await evaluate(`document.querySelector('[data-password-toggle="password"]').click()`);
+  if (!(await evaluate(`document.querySelector("#password").type === "text"`))) throw new Error("Password visibility control failed.");
+  await evaluate(`document.querySelector('[data-password-toggle="password"]').click()`);
+
+  const identityChecks = [];
+  for (const [key, expectedRole, expectedHome, expectedNav, expectedPosition] of [
+    ["leader", "leader", "#leader-dashboard", 3, null],
+    ["ops", "operations", "#ops-dashboard", 7, null],
+    ["field", "field", "#field-tasks", 3, "pilot"],
+    ["rectifier", "field", "#field-tasks", 3, "rectifier"],
+  ]) {
+    await waitForExpression(`Boolean(document.querySelector("#captcha-image")?.dataset.captchaId)`);
+    await evaluate(`document.querySelector('[data-login-role="${expectedRole}"]').click()`);
+    await waitForExpression(`Boolean(document.querySelector("#captcha-image")?.dataset.captchaId)`);
+    const account = {leader:["manager01","Manager01"], ops:["operator01","Operator01"], field:["field01","Field01"], rectifier:["rectifier01","Rectify01"]}[key];
+    await evaluate(`
+      document.querySelector("#username").value = ${JSON.stringify(account[0])};
+      document.querySelector("#password").value = ${JSON.stringify(account[1])};
+      const image = document.querySelector("#captcha-image");
+      const svg = atob(image.src.split(",")[1]);
+      document.querySelector("#captcha-input").value = [...svg.matchAll(/<text[^>]*>([^<])<\\/text>/g)].map((match) => match[1]).join("");
+      document.querySelector("#auth-form").requestSubmit();
+    `);
+    await waitForExpression(`Boolean(document.querySelector(".workspace-guide"))`);
+    const result = await evaluate(`({
+      home: location.hash,
+      role: JSON.parse(sessionStorage.getItem("kxza.session")).user.role,
+      fieldPosition: JSON.parse(sessionStorage.getItem("kxza.session")).user.fieldPosition,
+      navCount: document.querySelectorAll(".nav-link").length,
+      name: document.querySelector(".workspace-eyebrow").textContent
+    })`);
+    if (result.role !== expectedRole || result.home !== expectedHome || result.navCount !== expectedNav || result.fieldPosition !== expectedPosition) {
+      throw new Error(`Classified login workspace routing failed: ${JSON.stringify(result)}`);
+    }
+    identityChecks.push(result);
+    if (expectedPosition === "rectifier") {
+      await evaluate(`location.hash = "field-route"`);
+      await waitForExpression(`location.hash === "#field-tasks" && !document.querySelector(".route-workbench")`);
+    }
+    await evaluate(`fetch("/api/auth/logout", {method:"POST"}).then(() => sessionStorage.removeItem("kxza.session"))`);
+    await command("Page.navigate", { url: baseUrl });
+    await waitForExpression(`Boolean(document.querySelector("#captcha-image")?.dataset.captchaId)`);
+  }
+
+
 
   await evaluate(`document.querySelector('[data-auth-mode="register"]').click()`);
   await sleep(500);
@@ -349,7 +535,7 @@ try {
     submitText: document.querySelector("#auth-form button[type='submit']")?.textContent || ""
   })`);
   if (
-    registerUiChecks.roleCount !== 3 ||
+    registerUiChecks.roleCount !== 4 ||
     !registerUiChecks.hasName ||
     !registerUiChecks.hasConfirmPassword ||
     !registerUiChecks.hasFieldPosition ||
@@ -382,6 +568,7 @@ try {
     );
   }
   await screenshot("01b-register.png");
+  await checkLoginLayout("register");
 
   await evaluate(`
     (async () => {
@@ -391,6 +578,7 @@ try {
         .map((match) => match[1])
         .join("");
       document.querySelector("#name").value = "界面整改员";
+      document.querySelector("#registration-code").value = "BrowserSmokeStaff01";
       document.querySelector("#department").value = "市政设施部门";
       document.querySelector("#username").value = "fieldqa02";
       document.querySelector("#password").value = "Field02";
@@ -413,7 +601,7 @@ try {
     registerSubmitChecks.role !== "field" ||
     registerSubmitChecks.fieldPosition !== "rectifier" ||
     registerSubmitChecks.navCount !== 3 ||
-    !registerSubmitChecks.navLabels.some((item) => item.includes("待整改工单"))
+    !registerSubmitChecks.navLabels.some((item) => item.includes("我的整改"))
   ) {
     throw new Error(`Registration UI submission failed: ${JSON.stringify(registerSubmitChecks)}`);
   }
@@ -561,7 +749,7 @@ try {
     !exportWindowChecks.title.includes("导出治理日报") ||
     !exportWindowChecks.hasFolder ||
     !exportWindowChecks.hasFileName ||
-    !exportWindowChecks.rootText.includes("data\\exports")
+    !exportWindowChecks.rootText.includes(join(testDataDir, "exports"))
   ) {
     const exportDiagnostics = await evaluate(`({
       buttonExists: Boolean(document.querySelector('[data-action="export-report"]')),
@@ -663,7 +851,10 @@ try {
   }
   await screenshot("03-operations-dashboard.png");
 
-  await evaluate(`location.hash = "ops-events"`);
+  await evaluate(`document.querySelector('[data-route="ops-review"]').click()`);
+  await waitForExpression(`Boolean(document.querySelector('.workspace-subnav [data-route="ops-events"]'))`);
+  await evaluate(`document.querySelector('.workspace-subnav [data-route="ops-events"]').click()`);
+  await waitForExpression(`location.hash === "#ops-events" && document.querySelector('.nav-link.active')?.dataset.route === "ops-review"`);
   await sleep(350);
   await evaluate(`
     (() => {
@@ -823,6 +1014,8 @@ try {
         if (!taskDetailWindow.includes("巡检任务详情")) {
           throw new Error("Task detail window did not open.");
         }
+        const taskHandoff = await evaluate(`document.querySelector("#modal-root .handoff-strip")?.innerText || ""`);
+        if (!taskHandoff.includes("当前负责人") || !taskHandoff.includes("待办动作") || !taskHandoff.includes("下一接收人")) throw new Error("Task handoff is missing.");
         await screenshot("10-task-detail.png");
         await evaluate(`document.querySelector("#modal-root [data-modal-close]").click()`);
 
@@ -897,10 +1090,12 @@ try {
           title: document.querySelector("#modal-root .modal-head h3")?.textContent || "",
           hasEvidenceSection: Boolean(document.querySelector("#modal-root .evidence-empty, #modal-root .evidence-file-grid")),
           emptySections: document.querySelectorAll("#modal-root .evidence-empty").length
+          ,handoff: document.querySelector("#modal-root .handoff-strip")?.innerText || ""
         })`);
         if (
           !workOrderWindow.title.includes("工单详情与证据") ||
           !workOrderWindow.hasEvidenceSection ||
+          !workOrderWindow.handoff.includes("当前负责人") ||
           workOrderWindow.emptySections < 2
         ) {
           throw new Error(`Work order detail window is incomplete: ${JSON.stringify(workOrderWindow)}`);
@@ -998,7 +1193,7 @@ try {
   })`);
   if (
     rectifierWorkspaceChecks.navCount !== 3 ||
-    !rectifierWorkspaceChecks.navLabels.some((item) => item.includes("待整改工单")) ||
+    !rectifierWorkspaceChecks.navLabels.some((item) => item.includes("我的整改")) ||
     !rectifierWorkspaceChecks.navLabels.some((item) => item.includes("处置记录")) ||
     !rectifierWorkspaceChecks.roleBadge.includes("部门整改人员") ||
     rectifierWorkspaceChecks.hasRoutePage ||
@@ -1063,6 +1258,8 @@ try {
     hash: location.hash,
     title: document.title,
     hasWorkOrder: document.body.innerText.includes("WO-1207-004"),
+    submitDisabled: document.querySelector('[data-action="open-rectification"]')?.disabled,
+    nextOwner: document.querySelector(".handoff-strip")?.innerText || "",
     hasAppCamera: document.body.innerText.includes("必须使用 App 相机现场拍摄"),
     hasPhotoVerification: document.body.innerText.includes("业务运营现场照片初验"),
     hasAutomaticUavRecheck: document.body.innerText.includes("自动生成同点位复检任务")
@@ -1071,6 +1268,8 @@ try {
     rectifierPageChecks.hash !== "#field-rectify" ||
     !rectifierPageChecks.title.includes("整改反馈") ||
     !rectifierPageChecks.hasWorkOrder ||
+    !rectifierPageChecks.submitDisabled ||
+    !rectifierPageChecks.nextOwner.includes("业务运营") ||
     !rectifierPageChecks.hasAppCamera ||
     !rectifierPageChecks.hasPhotoVerification ||
     rectifierPageChecks.hasAutomaticUavRecheck
@@ -1125,13 +1324,18 @@ try {
     );
   }
 
+  const citizenMobileFits = await checkCitizenBrowser();
+
   console.log(
     JSON.stringify(
       {
         api: apiChecks,
         login: loginChecks,
+        responsiveLayouts: layoutChecks,
+        identities: identityChecks,
         registerUi: registerUiChecks,
         registerSubmit: registerSubmitChecks,
+        citizenFlow: { mobileFits: citizenMobileFits, reportToRedemption: true },
         captchaValidation: captchaError,
         actualLogin,
         leader: leaderChecks,
@@ -1149,6 +1353,8 @@ try {
       2,
     ),
   );
+  await writeFile(join(artifactDir, "login-layout-metrics.json"), JSON.stringify(layoutChecks, null, 2));
+  }
 } finally {
   socket?.close();
   chrome.kill();

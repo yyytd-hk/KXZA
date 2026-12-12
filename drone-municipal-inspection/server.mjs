@@ -10,6 +10,7 @@ import {
 import { extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { handleCitizenApi } from "./backend/citizen-api.mjs";
 import {
   handleBusinessApi,
   writeAudit,
@@ -59,7 +60,9 @@ class HttpError extends Error {
 
 const PASSWORD_PATTERN = /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{6,}$/;
 const USERNAME_PATTERN = /^[A-Za-z][A-Za-z0-9_]{3,23}$/;
-const REGISTER_ROLES = new Set(["leader", "operations", "field"]);
+const REGISTER_ROLES = new Set(["leader", "operations", "field", "citizen"]);
+const staffRegistrationCode = process.env.KXZA_STAFF_REGISTRATION_CODE || "";
+const seedDemoAccounts = process.env.KXZA_SEED_DEMO !== "false";
 const FIXED_DEPARTMENTS = {
   leader: "城市运行管理中心",
   operations: "市政巡检运营组",
@@ -86,6 +89,7 @@ function resolveAccountAssignment(role, fieldPosition, requestedDepartment = "")
   if (!REGISTER_ROLES.has(role)) {
     throw new HttpError(400, "请选择有效的注册身份", "INVALID_ROLE");
   }
+  if (role === "citizen") return { department: "群众", fieldPosition: null };
   if (role === "leader") {
     return {
       department: FIXED_DEPARTMENTS.leader,
@@ -155,6 +159,7 @@ function publicUser(user) {
       leader: "管理领导",
       operations: "业务运营",
       field: "现场执行",
+      citizen: "群众",
     }[user.role],
     createdAt: user.createdAt,
   };
@@ -261,12 +266,9 @@ async function migrateOrSeedUsers() {
       salt, status, created_at, updated_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
   `);
-  const accountsToInsert =
-    Number(db.prepare("SELECT COUNT(*) AS count FROM users").get().count) === 0
-      ? seedDefinitions
-      : process.env.KXZA_SEED_DEMO === "false"
-        ? []
-        : seedDefinitions.filter((definition) => !findUserByUsername(definition.username));
+  const accountsToInsert = seedDemoAccounts
+    ? seedDefinitions.filter((definition) => !findUserByUsername(definition.username))
+    : [];
   for (const definition of accountsToInsert) {
     const password = await hashPassword(definition.password);
     insert.run(
@@ -516,6 +518,7 @@ async function handleApi(request, response) {
       mode: "sqlite-database",
       time: new Date().toISOString(),
       users: activeUserCount(),
+      demoAccounts: seedDemoAccounts,
       databaseFile: DATABASE_FILE,
       exportDirectory: EXPORT_DIRECTORY,
       aircraftIntegration: "pending",
@@ -580,6 +583,14 @@ async function handleApi(request, response) {
       body.fieldPosition,
       body.department,
     );
+    if (body.role !== "citizen") {
+      const submittedCode = Buffer.from(String(body.registrationCode || ""));
+      const configuredCode = Buffer.from(staffRegistrationCode);
+      if (!configuredCode.length || submittedCode.length !== configuredCode.length ||
+          !timingSafeEqual(submittedCode, configuredCode)) {
+        throw new HttpError(403, "工作人员注册需要部署方提供的注册码", "STAFF_REGISTRATION_RESTRICTED");
+      }
+    }
 
     const password = await hashPassword(body.password);
     const now = new Date().toISOString();
@@ -704,12 +715,18 @@ async function handleApi(request, response) {
     return;
   }
 
+  const currentUser = getCurrentUser(request);
+  if (await handleCitizenApi({ request, response, url, method, user: currentUser?.user, success, readJsonBody })) return;
+  if (currentUser?.user.role === "citizen" &&
+      !/^\/api\/notifications(?:\/[^/]+\/read)?$/.test(url.pathname)) {
+    throw new HttpError(403, "群众账号无权访问该业务接口", "ROLE_FORBIDDEN");
+  }
   const businessHandled = await handleBusinessApi({
     request,
     response,
     url,
     method,
-    currentUser: getCurrentUser(request),
+    currentUser,
     success,
     readJsonBody,
   });

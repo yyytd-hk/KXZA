@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
+import { migrateCitizen } from "./citizen-schema.mjs";
 import {
   APPROVALS,
   DEPARTMENT_OPTIONS,
@@ -53,7 +54,7 @@ db.exec(`
     username TEXT NOT NULL COLLATE NOCASE UNIQUE,
     name TEXT NOT NULL,
     department TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('leader', 'operations', 'field')),
+    role TEXT NOT NULL CHECK (role IN ('leader', 'operations', 'field', 'citizen')),
     field_position TEXT CHECK (field_position IN ('pilot', 'rectifier') OR field_position IS NULL),
     password_hash TEXT NOT NULL,
     salt TEXT NOT NULL,
@@ -365,6 +366,7 @@ const userColumns = db.prepare("PRAGMA table_info(users)").all();
 if (!userColumns.some((column) => column.name === "field_position")) {
   db.exec("ALTER TABLE users ADD COLUMN field_position TEXT");
 }
+migrateCitizen(db);
 const notificationColumns = db.prepare("PRAGMA table_info(notifications)").all();
 if (!notificationColumns.some((column) => column.name === "audience_department")) {
   db.exec("ALTER TABLE notifications ADD COLUMN audience_department TEXT");

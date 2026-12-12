@@ -12,9 +12,6 @@ $normalizedProjectRoot = [System.IO.Path]::GetFullPath($projectRoot).TrimEnd("\"
 if (-not $normalizedProjectRoot.StartsWith($normalizedAllowedRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
   throw "Project path is outside the approved source root: $projectRoot"
 }
-if ([System.IO.Path]::GetPathRoot($projectRoot) -ne "D:\") {
-  throw "Project must run from drive D: $projectRoot"
-}
 
 $runtimeDirectory = Join-Path $projectRoot "runtime"
 $nodeExe = Join-Path $runtimeDirectory "node.exe"
@@ -87,11 +84,17 @@ function Open-KxzaBrowser {
   if ($env:LOCALAPPDATA) {
     $browserCandidates += Join-Path $env:LOCALAPPDATA "Google\Chrome\Application\chrome.exe"
   }
+  if (${env:ProgramFiles(x86)}) {
+    $browserCandidates += Join-Path ${env:ProgramFiles(x86)} "Microsoft\Edge\Application\msedge.exe"
+  }
+  if ($env:ProgramFiles) {
+    $browserCandidates += Join-Path $env:ProgramFiles "Microsoft\Edge\Application\msedge.exe"
+  }
 
   $chrome = $browserCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
   if ($chrome) {
     Start-Process -FilePath $chrome -ArgumentList @(
-      "--user-data-dir=$browserProfileDirectory",
+      "--user-data-dir=`"$browserProfileDirectory`"",
       "--no-first-run",
       "--no-default-browser-check",
       $url
@@ -99,7 +102,7 @@ function Open-KxzaBrowser {
     return
   }
 
-  throw "Chrome was not found. Set KXZA_CHROME to a local Chrome executable path."
+  Write-Warning "Chrome/Edge was not found. Open $url in your browser manually."
 }
 
 function Stop-StaleProjectServer {
@@ -110,7 +113,7 @@ function Stop-StaleProjectServer {
   }
 
   $process = Get-CimInstance Win32_Process -Filter "ProcessId = $($connection.OwningProcess)"
-  if ($process.CommandLine -match "server\.mjs") {
+  if ($process.ExecutablePath -eq $nodeExe -and $process.CommandLine -match "server\.mjs") {
     Write-Host "[INFO] Stopping stale KXZA server process $($process.ProcessId)..."
     Stop-Process -Id $process.ProcessId -Force
     Start-Sleep -Milliseconds 500

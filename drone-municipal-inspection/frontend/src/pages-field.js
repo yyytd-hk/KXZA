@@ -1,3 +1,4 @@
+import { handoffMarkup, workOrderHandoff } from "./workspace.js";
 import {
   FLIGHT_RECORDS,
   FLIGHT_TASKS,
@@ -25,7 +26,7 @@ function fieldTasks(fieldPosition = "pilot") {
   const isRectifier = fieldPosition === "rectifier";
   return `
     ${pageHead(
-      isRectifier ? "待整改工单" : "我的任务",
+      isRectifier ? "我的整改" : "我的巡检",
       isRectifier
         ? "只显示当前所属责任部门的整改工单；完成现场整改后通过 App 相机提交证据。"
         : "业务运营统一下发到现场执行组；飞手先接单，再归入个人任务并进入航线设计。",
@@ -230,7 +231,7 @@ function fieldFlight() {
 function fieldRecords() {
   return `
     ${pageHead(
-      "执行记录",
+      "采集记录",
       "保留计划航线、实际轨迹、航线版本、拍摄点与数据完整性。",
       `<button class="secondary-btn" data-action="export-flight-record">导出记录</button>`,
     )}
@@ -304,12 +305,14 @@ function fieldRectify(workOrderId) {
     WORK_ORDERS.find((item) => item.id === workOrderId) ||
     WORK_ORDERS.find((item) => item.column !== "closed") ||
     WORK_ORDERS[0];
+  const canSubmit = workOrder && ["todo", "doing"].includes(workOrder.column);
   return `
     ${pageHead(
       "整改反馈",
       "整改完成后使用 App 现场拍摄带定位和时间的照片或视频，提交业务运营验收。",
-      `<span class="status-pill status-red">1 项即将超时</span>`,
+      workOrder ? statusPill(workOrder.status, "blue") : "",
     )}
+    ${workOrder ? handoffMarkup(workOrderHandoff(workOrder)) : '<div class="empty-state">当前没有整改工单。</div>'}
     <div class="review-layout">
       <section class="card">
         <div class="card-head">
@@ -324,9 +327,9 @@ function fieldRectify(workOrderId) {
             <span class="evidence-badge">问题证据 · 学苑路 3 号点位</span>
             <div class="detect-box"><span>临时设施占用</span></div>
           </div>
-          <div class="upload-zone" data-action="capture-rectification-evidence" style="margin-top:13px">
+          <div class="upload-zone" ${canSubmit ? 'data-action="capture-rectification-evidence"' : 'aria-disabled="true"'} style="margin-top:13px">
             <div>
-              <strong>拍摄整改后现场证据</strong>
+              <strong>${canSubmit ? "拍摄整改后现场证据" : "查看已提交材料与处理进度"}</strong>
               必须使用 App 相机现场拍摄，不允许从相册选择；建议 1 张全景、1 张近景和 5–10 秒连续视频。
             </div>
           </div>
@@ -349,7 +352,7 @@ function fieldRectify(workOrderId) {
         </section>
         <section class="card">
           <div class="card-body">
-            <button class="primary-btn" style="width:100%" data-action="open-rectification">填写说明并提交验收</button>
+            <button class="primary-btn" style="width:100%" data-action="open-rectification" ${canSubmit ? "" : "disabled"}>${canSubmit ? "填写说明并提交验收" : workOrder?.column === "closed" ? "已完成验收" : workOrder ? "已提交，等待处理" : "暂无可提交工单"}</button>
           </div>
         </section>
       </div>
