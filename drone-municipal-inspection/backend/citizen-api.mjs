@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { db } from "./database.mjs";
 import { DEPARTMENT_OPTIONS, PRIORITY_META } from "../frontend/src/data.js";
 import { CITIZEN_CATEGORIES, REPORT_STATUS } from "../frontend/src/citizen-shared.js";
+import { nextWorkOrderId } from "./work-order-id.mjs";
 
 const PHOTO_LIMIT = 6;
 const FILE_SIZE = 3 * 1024 * 1024;
@@ -208,7 +209,7 @@ function reviewReport(report, body) {
         throw new CitizenError(400, "请选择有效的责任部门和优先级");
       }
       const title = text(body.title, "工单名称", 120);
-      orderId = `WO-${randomUUID().toUpperCase()}`;
+      orderId = nextWorkOrderId(db);
       db.prepare(`
         INSERT INTO work_orders (id, title, priority, department, owner, status, board_column,
           deadline, deadline_tone, note, data_scope, created_at, updated_at)

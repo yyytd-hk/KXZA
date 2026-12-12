@@ -11,6 +11,7 @@ import {
   MAP_LAYER_DIRECTORY,
   db,
 } from "./database.mjs";
+import { nextWorkOrderId } from "./work-order-id.mjs";
 
 export class BusinessApiError extends Error {
   constructor(statusCode, message, code = "BUSINESS_API_ERROR") {
@@ -1293,51 +1294,58 @@ function handleWorkOrderRoutes({
   if (method === "POST" && url.pathname === "/api/work-orders") {
     return readJsonBody(request).then((body) => {
       const user = requireRoles(currentUser, ["operations"]);
-      const id = body.id || newId("WO");
-      const now = nowIso();
-      const department = requireText(body.department, "责任部门", { max: 80 });
-      if (!RESPONSIBILITY_DEPARTMENTS.has(department)) {
-        throw new BusinessApiError(
-          400,
-          "请选择有效的责任部门",
-          "INVALID_RESPONSIBILITY_DEPARTMENT",
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const id = body.id || nextWorkOrderId(db);
+        const now = nowIso();
+        const department = requireText(body.department, "责任部门", { max: 80 });
+        if (!RESPONSIBILITY_DEPARTMENTS.has(department)) {
+          throw new BusinessApiError(
+            400,
+            "请选择有效的责任部门",
+            "INVALID_RESPONSIBILITY_DEPARTMENT",
+          );
+        }
+        db.prepare(`
+          INSERT INTO work_orders (
+            id, event_id, title, priority, department, owner, status, board_column,
+            deadline, deadline_tone, data_scope, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'demo', ?, ?)
+        `).run(
+          id,
+          body.eventId || null,
+          requireText(body.title, "工单名称", { max: 120 }),
+          requirePriority(body.priority),
+          department,
+          String(body.owner || "待分配"),
+          String(body.status || "待接单"),
+          String(body.column || "todo"),
+          String(body.deadline || "待排期"),
+          String(body.deadlineTone || "safe"),
+          now,
+          now,
         );
+        writeAudit(request, currentUser, "workorder.create", "work_order", id);
+        createNotification({
+          audienceRole: "field",
+          audienceDepartment: department,
+          type: "work_order_created",
+          title: "收到新的整改工单",
+          message: `${id} ${body.title}`,
+          resourceType: "work_order",
+          resourceId: id,
+        });
+        db.exec("COMMIT");
+        success(
+          response,
+          mapWorkOrder(db.prepare("SELECT * FROM work_orders WHERE id = ?").get(id)),
+          201,
+        );
+        return true;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
       }
-      db.prepare(`
-        INSERT INTO work_orders (
-          id, event_id, title, priority, department, owner, status, board_column,
-          deadline, deadline_tone, data_scope, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'demo', ?, ?)
-      `).run(
-        id,
-        body.eventId || null,
-        requireText(body.title, "工单名称", { max: 120 }),
-        requirePriority(body.priority),
-        department,
-        String(body.owner || "待分配"),
-        String(body.status || "待接单"),
-        String(body.column || "todo"),
-        String(body.deadline || "待排期"),
-        String(body.deadlineTone || "safe"),
-        now,
-        now,
-      );
-      writeAudit(request, currentUser, "workorder.create", "work_order", id);
-      createNotification({
-        audienceRole: "field",
-        audienceDepartment: department,
-        type: "work_order_created",
-        title: "收到新的整改工单",
-        message: `${id} ${body.title}`,
-        resourceType: "work_order",
-        resourceId: id,
-      });
-      success(
-        response,
-        mapWorkOrder(db.prepare("SELECT * FROM work_orders WHERE id = ?").get(id)),
-        201,
-      );
-      return true;
     });
   }
 

@@ -40,6 +40,11 @@ db.exec(`
   PRAGMA foreign_keys = ON;
   PRAGMA busy_timeout = 5000;
 
+  CREATE TABLE IF NOT EXISTS id_counters (
+    scope TEXT PRIMARY KEY,
+    value INTEGER NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS departments (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,

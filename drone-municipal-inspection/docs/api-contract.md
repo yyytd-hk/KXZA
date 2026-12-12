@@ -430,6 +430,8 @@ priority, status, category, region, source, from, to, page, pageSize
 }
 ```
 
+新建工单编号统一由系统生成，格式为 `WO-YYYYMMDD-NNN`，按北京时间当天顺序递增，例如 `WO-20261212-001`。已有历史工单和固定演示工单保持原编号不变。
+
 ### `POST /api/work-orders/{workOrderId}/accept`
 
 ### `POST /api/work-orders/{workOrderId}/rectification`

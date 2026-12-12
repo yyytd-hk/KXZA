@@ -210,6 +210,7 @@ async function checkCitizenFlow() {
   const linked = await post(secondPath + "/review", {
     action: "createWorkOrder", department: "市政设施部门", priority: "S1", title: "群众上报测试整改",
   });
+  assert.match(linked.workOrderId, /^WO-\d{8}-\d{3,}$/);
   const workPath = "/api/work-orders/" + linked.workOrderId;
   await rejectStatus(post(workPath + "/close", {}), 409);
   await rejectStatus(post(workPath + "/verify-evidence", { decision: "PASS" }), 409);
@@ -392,6 +393,25 @@ try {
     }),
   });
   assert.equal(workOrder.status, "待接单");
+  assert.match(workOrder.id, /^WO-\d{8}-\d{3,}$/);
+  const workOrderProbe = await request("/api/work-orders", {
+    method: "POST",
+    body: JSON.stringify({
+      title: "工单编号连续性测试",
+      priority: "S3",
+      department: "市容环卫部门",
+      owner: "待分配",
+      status: "待接单",
+      column: "todo",
+      deadline: "待排期",
+      deadlineTone: "safe",
+    }),
+  });
+  assert.match(workOrderProbe.id, /^WO-\d{8}-\d{3,}$/);
+  assert.equal(
+    Number(workOrderProbe.id.slice(-3)) - Number(workOrder.id.slice(-3)),
+    1,
+  );
 
   const mapForm = new FormData();
   mapForm.append(
