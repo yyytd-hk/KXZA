@@ -335,6 +335,7 @@ function mapTask(row) {
     status: row.status,
     statusTone: row.status_tone,
     deadline: row.deadline,
+    deadlineAt: row.deadline_at,
     deadlineTone: row.deadline_tone,
     requirement: row.requirement,
     owner: row.owner,
@@ -395,6 +396,7 @@ function mapWorkOrder(row) {
     status: row.status,
     column: row.board_column,
     deadline: row.deadline,
+    deadlineAt: row.deadline_at,
     deadlineTone: row.deadline_tone,
     note: row.note,
     captureSource: row.capture_source,
@@ -406,6 +408,45 @@ function mapWorkOrder(row) {
     reviewComment: row.review_comment,
     closedAt: row.closed_at,
     dataScope: row.data_scope,
+  };
+}
+
+function workOrderSourceReport(workOrderId) {
+  const report = db
+    .prepare(`
+      SELECT r.*, u.name AS author
+      FROM citizen_reports r
+      LEFT JOIN users u ON u.id = r.user_id
+      WHERE r.work_order_id = ?
+    `)
+    .get(workOrderId);
+  if (!report) return null;
+  const photos = db
+    .prepare(`
+      SELECT id, mime_type, length(content) AS size
+      FROM citizen_report_photos
+      WHERE report_id = ?
+      ORDER BY rowid
+    `)
+    .all(report.id)
+    .map((photo, index) => ({
+      id: photo.id,
+      fileName: `群众上报照片-${index + 1}.${photo.mime_type.split("/")[1] || "jpg"}`,
+      mimeType: photo.mime_type,
+      size: photo.size,
+      capturedAt: report.created_at,
+      captureSource: "群众上报",
+      url: `/api/work-orders/${encodeURIComponent(workOrderId)}/source-photo/${encodeURIComponent(photo.id)}`,
+    }));
+  return {
+    id: report.id,
+    category: report.category,
+    description: report.description,
+    location: report.location,
+    status: report.status,
+    author: report.author,
+    createdAt: report.created_at,
+    photos,
   };
 }
 
@@ -532,6 +573,7 @@ function fieldTaskPayload(user) {
         kindTone: "orange",
         priority: row.priority,
         deadline: row.deadline,
+        deadlineAt: row.deadline_at,
         deadlineTone: row.deadline_tone,
         detail: `${row.department} · ${row.owner}`,
         action: row.board_column === "todo" ? "接单整改" : row.board_column === "review" ? "查看验收进度" : "提交整改反馈",
@@ -553,9 +595,13 @@ function fieldTaskPayload(user) {
     kind: "飞行任务",
     status: row.status,
     owner: row.owner,
+    region: row.region,
+    roiIds: parseJson(row.roi_ids_json, []),
+    requirement: row.requirement,
     kindTone: "blue",
     priority: row.priority,
     deadline: row.deadline,
+    deadlineAt: row.deadline_at,
     deadlineTone: row.deadline_tone,
     detail: `${row.region} · ${row.roi_count} 个 ROI · ${row.requirement}`,
     action:
@@ -1041,9 +1087,9 @@ function handleTaskRoutes({ method, url, request, response, success, readJsonBod
       db.prepare(`
         INSERT INTO tasks (
           id, title, type, priority, source, region, roi_count, roi_ids_json,
-          status, status_tone, deadline, deadline_tone, requirement, owner,
+          status, status_tone, deadline, deadline_at, deadline_tone, requirement, owner,
           data_scope, created_by, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         id,
         requireText(body.title, "任务名称", { max: 120 }),
@@ -1056,6 +1102,7 @@ function handleTaskRoutes({ method, url, request, response, success, readJsonBod
         String(body.status || "待下发"),
         String(body.statusTone || "gray"),
         String(body.deadline || "待排期"),
+        body.deadlineAt || null,
         String(body.deadlineTone || "safe"),
         String(body.requirement || "按业务要求执行"),
         String(body.owner || "待分配"),
@@ -1309,8 +1356,8 @@ function handleWorkOrderRoutes({
         db.prepare(`
           INSERT INTO work_orders (
             id, event_id, title, priority, department, owner, status, board_column,
-            deadline, deadline_tone, data_scope, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'demo', ?, ?)
+            deadline, deadline_at, deadline_tone, data_scope, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'demo', ?, ?)
         `).run(
           id,
           body.eventId || null,
@@ -1321,6 +1368,7 @@ function handleWorkOrderRoutes({
           String(body.status || "待接单"),
           String(body.column || "todo"),
           String(body.deadline || "待排期"),
+          body.deadlineAt || null,
           String(body.deadlineTone || "safe"),
           now,
           now,
@@ -1349,6 +1397,43 @@ function handleWorkOrderRoutes({
     });
   }
 
+  const sourcePhotoMatch = url.pathname.match(
+    /^\/api\/work-orders\/([^/]+)\/source-photo\/([^/]+)$/,
+  );
+  if (sourcePhotoMatch && method === "GET") {
+    const user = requireRoles(currentUser, ["leader", "operations", "field"]);
+    const workOrder = db
+      .prepare("SELECT department FROM work_orders WHERE id = ?")
+      .get(sourcePhotoMatch[1]);
+    if (!workOrder) {
+      throw new BusinessApiError(404, "工单不存在", "WORK_ORDER_NOT_FOUND");
+    }
+    if (
+      user.role === "field" &&
+      (user.fieldPosition !== "rectifier" || workOrder.department !== user.department)
+    ) {
+      throw new BusinessApiError(403, "当前账号无权查看该工单原始图片", "FORBIDDEN");
+    }
+    const photo = db
+      .prepare(`
+        SELECT p.mime_type, p.content
+        FROM citizen_report_photos p
+        JOIN citizen_reports r ON r.id = p.report_id
+        WHERE r.work_order_id = ? AND p.id = ?
+      `)
+      .get(sourcePhotoMatch[1], sourcePhotoMatch[2]);
+    if (!photo) {
+      throw new BusinessApiError(404, "原始问题图片不存在", "SOURCE_PHOTO_NOT_FOUND");
+    }
+    response.writeHead(200, {
+      "Content-Type": photo.mime_type,
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    });
+    response.end(photo.content);
+    return true;
+  }
+
   const workOrderDetailMatch = url.pathname.match(/^\/api\/work-orders\/([^/]+)$/);
   if (workOrderDetailMatch && method === "GET") {
     const user = requireRoles(currentUser, ["leader", "operations", "field"]);
@@ -1364,7 +1449,10 @@ function handleWorkOrderRoutes({
     ) {
       throw new BusinessApiError(403, "当前账号无权查看该工单", "FORBIDDEN");
     }
-    success(response, mapWorkOrder(row));
+    success(response, {
+      ...mapWorkOrder(row),
+      sourceReport: workOrderSourceReport(row.id),
+    });
     return true;
   }
 

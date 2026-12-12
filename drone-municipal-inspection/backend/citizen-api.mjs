@@ -212,8 +212,8 @@ function reviewReport(report, body) {
       orderId = nextWorkOrderId(db);
       db.prepare(`
         INSERT INTO work_orders (id, title, priority, department, owner, status, board_column,
-          deadline, deadline_tone, note, data_scope, created_at, updated_at)
-        VALUES (?, ?, ?, ?, '待分配', '待接单', 'todo', '待排期', 'safe', ?, 'formal', ?, ?)
+          deadline, deadline_at, deadline_tone, note, data_scope, created_at, updated_at)
+        VALUES (?, ?, ?, ?, '待分配', '待接单', 'todo', '待排期', NULL, 'safe', ?, 'formal', ?, ?)
       `).run(orderId, title, body.priority, department, `${report.location}：${report.description}`, timestamp, timestamp);
       db.prepare(`
         INSERT INTO notifications (id, audience_role, audience_department, type, title, message, resource_type, resource_id, created_at)

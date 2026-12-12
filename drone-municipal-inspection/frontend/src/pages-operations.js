@@ -1,4 +1,5 @@
-import { workOrderHandoff } from "./workspace.js";
+import { handoffMarkup, workOrderHandoff } from "./workspace.js";
+import { api } from "./api.js";
 import {
   EVENTS,
   OPS_STATS,
@@ -102,7 +103,7 @@ function opsDashboard() {
        <button class="primary-btn" data-action="create-task">创建巡检任务</button>`,
     )}
     ${statCards(OPS_STATS)}
-    <div class="dashboard-grid">
+    <div class="dashboard-grid ops-dashboard-grid">
       <section class="card">
         <div class="card-head">
           <div>
@@ -123,7 +124,7 @@ function opsDashboard() {
                       <span>${escapeHtml(task.source)} · ${task.rois} 个 ROI · ${escapeHtml(task.status)}</span>
                     </div>
                     <div class="risk-right">
-                      <strong>${escapeHtml(task.deadline)}</strong>
+                      ${slaText(task.deadline, task.deadlineTone, task.deadlineAt)}
                       <span>${escapeHtml(task.owner)}</span>
                     </div>
                   </article>
@@ -134,7 +135,7 @@ function opsDashboard() {
         </div>
       </section>
       <div class="stack">
-        ${mapCanvas({ title: "事件分布 · 区域视角" })}
+        ${mapCanvas({ title: "预警事件分布 · 区域视角", events: EVENTS })}
         <section class="card">
           <div class="card-body">
             <div class="page-note">
@@ -202,7 +203,7 @@ function opsRoi() {
 function opsTasks() {
   return `
     ${pageHead(
-      "巡检调度",
+      "巡检任务",
       "业务运营统一选择 ROI、风险等级和截止时间，下发到现场执行组；飞手在个人任务中选择接单。",
       `<button class="primary-btn" data-action="create-task">创建任务</button>`,
     )}
@@ -416,7 +417,7 @@ function opsWorkorders() {
 
   return `
     ${pageHead(
-      "工单管理",
+      "整改工单",
       "事件确认后形成具体问题工单，按责任部门、区域、类别与时限派发；S0/S1 始终显示时限和超期风险。",
       `<button class="primary-btn" data-action="dispatch-workorder">新建派单</button>`,
     )}
@@ -446,7 +447,7 @@ function opsWorkorders() {
                     <article class="kanban-card" data-action="view-workorder" data-id="${escapeHtml(order.id)}" tabindex="0" role="button" aria-label="查看工单 ${escapeHtml(order.id)}">
                       <div class="event-side-top">
                         ${priorityBadge(order.priority)}
-                        ${slaText(order.deadline, order.deadlineTone)}
+                        ${slaText(order.deadline, order.deadlineTone, order.deadlineAt)}
                       </div>
                       <h4>${escapeHtml(order.title)}</h4>
                       <p>${escapeHtml(order.id)} · ${escapeHtml(order.department)} · ${escapeHtml(order.owner)}</p>
@@ -464,90 +465,97 @@ function opsWorkorders() {
 }
 
 function opsVerification() {
+  const reviewOrders = WORK_ORDERS.filter((order) => order.column === "review");
   return `
     ${pageHead(
       "整改证据与验收",
       "责任部门使用 App 提交带定位和时间的现场证据，业务运营初验；只有 S0、重大事项、证据不足或争议事件才转管理确认、现场复核或无人机复检。",
-      `<span class="status-pill status-orange">待业务运营验收</span>`,
+      `<span class="status-pill status-orange">待验收 ${reviewOrders.length} 项</span>`,
     )}
-    <div class="compare-grid">
-      <section class="compare-card">
-        <div class="compare-head"><span>第一轮发现 · 航拍问题证据</span><span class="status-pill status-orange">已确认事件</span></div>
-        <div class="compare-image"><div class="detect-box" style="left:34%;top:52%;width:26%;height:20%"><span>井盖移位</span></div></div>
-      </section>
-      <section class="compare-card">
-        <div class="compare-head"><span>整改后 · 责任部门现场证据</span><span class="status-pill status-blue">App 现场拍摄</span></div>
-        <div class="compare-image"></div>
-      </section>
-    </div>
-    <section class="card verification-method-card">
-      <div class="card-head">
-        <div class="card-title">风险分级验收规则</div>
-        <span class="card-extra">无人机复检为按需选项，不再默认自动触发</span>
-      </div>
+    <section class="card verification-task-picker">
       <div class="card-body">
-        <div class="verification-rule-grid">
-          <div class="verification-rule s2">
-            <strong>S2 / S3</strong>
-            <span>现场照片或视频清晰完整，业务运营可直接验收关闭</span>
-          </div>
-          <div class="verification-rule s1">
-            <strong>S1</strong>
-            <span>业务运营初验，管理领导可抽查或要求现场复核</span>
-          </div>
-          <div class="verification-rule s0">
-            <strong>S0</strong>
-            <span>业务运营初验后提交管理领导确认，必要时现场或无人机复核</span>
-          </div>
-          <div class="verification-rule special">
-            <strong>争议 / 复发 / 大面积问题</strong>
-            <span>必须独立复核，可转现场监督或无人机复检</span>
-          </div>
-        </div>
+        ${reviewOrders.length ? `
+          <label>选择待验收任务
+            <select data-verification-select>
+              ${reviewOrders.map((order) => `<option value="${escapeHtml(order.id)}">${escapeHtml(order.title)} · ${escapeHtml(order.department)} · ${escapeHtml(order.id)}</option>`).join("")}
+            </select>
+          </label>
+        ` : '<div class="empty-state">当前没有待业务运营验收的整改工单。</div>'}
       </div>
     </section>
-    <div class="dashboard-grid equal" style="margin-top:16px">
-      <section class="card">
-        <div class="card-head"><div class="card-title">整改证据校验</div><span class="card-extra">系统自动检查</span></div>
-        <div class="card-body">
-          <div class="evidence-check-list">
-            <div class="check-item"><i class="check-icon">✓</i>App 内现场拍摄，不允许从相册选择</div>
-            <div class="check-item"><i class="check-icon">✓</i>照片时间：15:08，与整改提交时间一致</div>
-            <div class="check-item"><i class="check-icon">✓</i>定位位于事件点位 20m 范围内</div>
-            <div class="check-item"><i class="check-icon">✓</i>已上传 2 张照片和 1 段 6 秒连续视频</div>
-            <div class="check-item"><i class="check-icon">✓</i>包含全景与问题点近景，哈希已归档</div>
-          </div>
-        </div>
-      </section>
-      <section class="card">
-        <div class="card-head"><div class="card-title">证据链与责任</div><span class="card-extra">业务运营初验</span></div>
-        <div class="card-body">
-          <div class="detail-list">
-            <div class="detail-row"><span>原事件等级</span><b>${priorityBadge("S0")}</b></div>
-            <div class="detail-row"><span>整改部门</span><b>市政设施部门 · 孙师傅</b></div>
-            <div class="detail-row"><span>提交时间</span><b>15:08</b></div>
-            <div class="detail-row"><span>整改说明</span><b>井盖已复位并完成周边沉降检查</b></div>
-            <div class="detail-row"><span>当前验收建议</span><b><span class="status-pill status-orange">S0 · 提交管理确认</span></b></div>
-            <div class="detail-row"><span>无人机复检</span><b>非默认；仅在证据不足、争议或管理要求时触发</b></div>
-          </div>
-        </div>
-      </section>
-    </div>
-    <section class="card verification-decision-card">
-      <div class="card-body verification-decision-bar">
-        <div>
-          <strong>本次验收决策</strong>
-          <span>S0 事件不能由业务运营单独关闭，验收通过后将提交管理领导确认。</span>
-        </div>
-        <div class="verification-actions">
-          <button class="danger-btn" data-action="return-evidence">退回补拍</button>
-          <button class="secondary-btn" data-action="manual-onsite-review">转现场复核</button>
-          <button class="ghost-btn" data-action="request-uav-recheck">转无人机复检</button>
-          <button class="primary-btn" data-action="submit-management-verification">证据合格并提交管理确认</button>
-        </div>
-      </div>
-    </section>
+    <div id="verification-detail" class="verification-detail"></div>
   `;
+}
+
+function verificationMedia(items, emptyText) {
+  if (!items.length) return `<div class="empty-state">${escapeHtml(emptyText)}</div>`;
+  return `<div class="verification-media-grid">${items.map((item) => `
+    <figure>
+      ${String(item.mimeType || "").startsWith("image/")
+        ? `<a href="${escapeHtml(item.url)}" target="_blank" rel="noreferrer"><img src="${escapeHtml(item.url)}" alt="${escapeHtml(item.fileName || "现场证据")}" loading="lazy" /></a>`
+        : `<a class="verification-file-link" href="${escapeHtml(item.url)}" target="_blank" rel="noreferrer">打开文件</a>`}
+      <figcaption>${escapeHtml(item.fileName || "现场证据")}<span>${escapeHtml(item.captureSource || "现场上传")} · ${escapeHtml(item.capturedAt || item.createdAt || "")}</span></figcaption>
+    </figure>
+  `).join("")}</div>`;
+}
+
+async function renderVerificationDetail(root, workOrderId, notify) {
+  if (!root || !workOrderId) return;
+  root.innerHTML = '<div class="empty-state">正在加载验收任务与证据…</div>';
+  try {
+    const order = await api.getWorkOrder(workOrderId);
+    const [rectificationEvidence, eventEvidence] = await Promise.all([
+      api.getEvidence({ workOrderId }),
+      order.eventId ? api.getEvidence({ eventId: order.eventId }) : [],
+    ]);
+    const sourceEvidence = order.sourceReport?.photos || eventEvidence;
+    root.innerHTML = `
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <div class="card-title">${escapeHtml(order.title)}</div>
+            <div class="card-extra">${escapeHtml(order.id)} · ${escapeHtml(order.department)} · ${escapeHtml(order.owner)}</div>
+          </div>
+          <div class="event-side-top">${priorityBadge(order.priority)}${statusPill(order.status, "orange")}</div>
+        </div>
+        <div class="card-body">
+          ${handoffMarkup(workOrderHandoff(order))}
+          <div class="detail-list">
+            <div class="detail-row"><span>处置期限</span><b>${slaText(order.deadline, order.deadlineTone, order.deadlineAt)}</b></div>
+            <div class="detail-row"><span>整改说明</span><b>${escapeHtml(order.note || "尚未提交")}</b></div>
+            <div class="detail-row"><span>提交时间</span><b>${escapeHtml(order.submittedAt ? new Date(order.submittedAt).toLocaleString("zh-CN", { hour12: false }) : "—")}</b></div>
+          </div>
+        </div>
+      </section>
+      <div class="verification-compare">
+        <section class="card">
+          <div class="card-head"><div class="card-title">原始问题证据</div><span class="card-extra">${order.sourceReport ? "群众上报图片" : "事件图片"}</span></div>
+          <div class="card-body">${verificationMedia(sourceEvidence, "未找到原始问题图片")}</div>
+        </section>
+        <section class="card">
+          <div class="card-head"><div class="card-title">部门整改后证据</div><span class="card-extra">${rectificationEvidence.length} 个文件</span></div>
+          <div class="card-body">${verificationMedia(rectificationEvidence, "责任部门尚未提交整改图片")}</div>
+        </section>
+      </div>
+      <section class="card verification-decision-card">
+        <div class="card-body verification-decision-bar">
+          <div>
+            <strong>本次验收决策</strong>
+            <span>请先审查原始图片与整改后图片，再确认是否整改到位。S0 工单通过后自动提交管理领导确认。</span>
+          </div>
+          <div class="verification-actions">
+            <button class="danger-btn" data-action="return-evidence" data-work-order-id="${escapeHtml(order.id)}">退回补拍</button>
+            <button class="secondary-btn" data-action="manual-onsite-review" data-work-order-id="${escapeHtml(order.id)}">转现场复核</button>
+            <button class="ghost-btn" data-action="request-uav-recheck" data-work-order-id="${escapeHtml(order.id)}">转无人机复检</button>
+            <button class="primary-btn" data-action="submit-management-verification" data-work-order-id="${escapeHtml(order.id)}">确认整改到位并通过验收</button>
+          </div>
+        </div>
+      </section>
+    `;
+  } catch (error) {
+    root.innerHTML = `<div class="empty-state">${escapeHtml(error.message)}</div>`;
+    notify?.(error.message, "error");
+  }
 }
 
 const pages = {
@@ -562,4 +570,14 @@ const pages = {
 
 export function renderOperationsPage(pageId) {
   return (pages[pageId] || opsDashboard)();
+}
+
+export function mountOperationsPage(pageId, { notify } = {}) {
+  if (pageId !== "ops-verification") return;
+  const select = document.querySelector("[data-verification-select]");
+  const detail = document.querySelector("#verification-detail");
+  if (!select || !detail) return;
+  const load = () => renderVerificationDetail(detail, select.value, notify);
+  select.addEventListener("change", load);
+  void load();
 }

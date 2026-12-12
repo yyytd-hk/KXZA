@@ -212,6 +212,14 @@ async function checkCitizenFlow() {
   });
   assert.match(linked.workOrderId, /^WO-\d{8}-\d{3,}$/);
   const workPath = "/api/work-orders/" + linked.workOrderId;
+  const linkedDetail = await request(workPath);
+  assert.equal(linkedDetail.sourceReport?.id, second.id);
+  assert.ok(linkedDetail.sourceReport.photos.length > 0);
+  const sourcePhoto = await fetch(`${baseUrl}${linkedDetail.sourceReport.photos[0].url}`, {
+    headers: { Cookie: cookie },
+  });
+  assert.equal(sourcePhoto.status, 200);
+  assert.ok((await sourcePhoto.arrayBuffer()).byteLength > 0);
   await rejectStatus(post(workPath + "/close", {}), 409);
   await rejectStatus(post(workPath + "/verify-evidence", { decision: "PASS" }), 409);
   await login("field", "rectifier01", "Rectify01");
@@ -347,6 +355,20 @@ try {
   assert.equal(forbiddenStatus, 403);
   const dashboard = await request("/api/operations/dashboard");
   assert.ok(dashboard.tasks.length >= 5);
+  const createdRoi = await request("/api/rois", {
+    method: "POST",
+    body: JSON.stringify({
+      name: "接口圈选测试 ROI",
+      type: "面状 ROI",
+      category: "排水与积水",
+      priority: "S1",
+      region: "测试片区",
+      requirement: "检查积水与排水口状态",
+      rule: "测试触发",
+      geometry: { type: "Polygon", coordinates: [[[10, 10], [20, 10], [20, 20], [10, 10]]] },
+    }),
+  });
+  assert.equal(createdRoi.geometry.type, "Polygon");
 
   const task = await request("/api/tasks", {
     method: "POST",
@@ -357,15 +379,19 @@ try {
       source: "后端冒烟测试",
       region: "测试片区",
       rois: 1,
+      roiIds: [createdRoi.id],
       status: "待下发",
       statusTone: "gray",
       deadline: "今日 18:00 前",
+      deadlineAt: "2030-12-12T18:00:00+08:00",
       deadlineTone: "warning",
       requirement: "使用测试 ROI 完成流程联调",
       owner: "待分配",
     }),
   });
   assert.equal(task.title, "后端联调测试任务");
+  assert.equal(task.deadlineAt, "2030-12-12T18:00:00+08:00");
+  assert.deepEqual(task.roiIds, [createdRoi.id]);
   const taskDetail = await request(`/api/tasks/${encodeURIComponent(task.id)}`);
   assert.equal(taskDetail.id, task.id);
   const dispatchedTask = await request(
@@ -389,10 +415,12 @@ try {
       status: "待接单",
       column: "todo",
       deadline: "24 小时内",
+      deadlineAt: "2030-12-12T18:00:00+08:00",
       deadlineTone: "safe",
     }),
   });
   assert.equal(workOrder.status, "待接单");
+  assert.equal(workOrder.deadlineAt, "2030-12-12T18:00:00+08:00");
   assert.match(workOrder.id, /^WO-\d{8}-\d{3,}$/);
   const workOrderProbe = await request("/api/work-orders", {
     method: "POST",

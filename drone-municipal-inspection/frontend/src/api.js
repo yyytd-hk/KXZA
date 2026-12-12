@@ -173,6 +173,13 @@ export const api = {
     return request(API_ENDPOINTS.rois);
   },
 
+  async createRoi(payload) {
+    return request(API_ENDPOINTS.rois, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
   async getTasks() {
     return request(API_ENDPOINTS.tasks);
   },

@@ -20,8 +20,45 @@ export function statusPill(label, tone = "blue") {
   return `<span class="status-pill status-${tone}">${escapeHtml(label)}</span>`;
 }
 
-export function slaText(text, tone = "safe") {
-  return `<span class="sla sla-${tone}">${escapeHtml(text)}</span>`;
+function deadlineDuration(milliseconds) {
+  const totalMinutes = Math.max(0, Math.floor(Math.abs(milliseconds) / 60000));
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+  const minutes = totalMinutes % 60;
+  if (days) return `${days}天 ${hours}小时`;
+  if (hours) return `${hours}小时 ${minutes}分`;
+  return `${minutes}分钟`;
+}
+
+export function deadlineState(deadlineAt, fallbackText, fallbackTone = "safe", now = Date.now()) {
+  const timestamp = Date.parse(deadlineAt || "");
+  if (!Number.isFinite(timestamp)) {
+    return { text: fallbackText || "待排期", tone: fallbackTone || "safe" };
+  }
+  const difference = timestamp - now;
+  if (difference < 0) {
+    return { text: `已超期 ${deadlineDuration(difference)}`, tone: "danger" };
+  }
+  const duration = deadlineDuration(difference);
+  const tone = difference < 60 * 60 * 1000 ? "danger" : difference < 4 * 60 * 60 * 1000 ? "warning" : "safe";
+  return { text: `剩 ${duration}`, tone };
+}
+
+export function slaText(text, tone = "safe", deadlineAt = "") {
+  const state = deadlineState(deadlineAt, text, tone);
+  return `<span class="sla sla-${state.tone}" data-deadline-at="${escapeHtml(deadlineAt || "")}" data-deadline-fallback="${escapeHtml(text || "待排期")}" data-deadline-fallback-tone="${escapeHtml(tone || "safe")}">${escapeHtml(state.text)}</span>`;
+}
+
+export function refreshDeadlineLabels(root = document) {
+  root.querySelectorAll("[data-deadline-at]").forEach((item) => {
+    const state = deadlineState(
+      item.dataset.deadlineAt,
+      item.dataset.deadlineFallback,
+      item.dataset.deadlineFallbackTone,
+    );
+    item.textContent = state.text;
+    item.className = `sla sla-${state.tone}`;
+  });
 }
 
 export function statCards(stats) {
@@ -120,7 +157,7 @@ export function taskRows(tasks) {
           <td>${escapeHtml(task.type)}<span class="table-sub">${escapeHtml(task.source)}</span></td>
           <td>${escapeHtml(task.region)}<span class="table-sub">${task.rois} 个 ROI</span></td>
           <td>${statusPill(task.status, task.statusTone)}</td>
-          <td>${slaText(task.deadline, task.deadlineTone)}</td>
+          <td>${slaText(task.deadline, task.deadlineTone, task.deadlineAt)}</td>
           <td>${escapeHtml(task.owner)}</td>
           <td>
             <div class="table-actions">
@@ -138,7 +175,7 @@ export function taskCard(task, index = 0) {
   const actionAttributes =
     task.action === "接单"
       ? `data-action="claim-task" data-id="${escapeHtml(task.id)}"`
-      : `data-route="${escapeHtml(task.page)}"`;
+      : `data-route="${escapeHtml(task.page)}" data-task-id="${escapeHtml(task.id)}"`;
   return `
     <article class="task-card ${task.priority.toLowerCase()}" data-task-id="${escapeHtml(task.id)}">
       <div class="task-card-top">
@@ -154,7 +191,7 @@ export function taskCard(task, index = 0) {
         <div class="task-meta"><span>执行负责人</span>${escapeHtml(task.owner || "待接单")}</div>
       </div>
       <div class="task-card-foot">
-        ${slaText(task.deadline, task.deadlineTone)}
+        ${slaText(task.deadline, task.deadlineTone, task.deadlineAt)}
         <button class="primary-btn" ${actionAttributes}>${escapeHtml(task.action)}</button>
       </div>
     </article>
@@ -167,7 +204,51 @@ export function mapCanvas({
   showRoute = false,
   showNoFly = true,
   eventPins = true,
+  events = [],
 } = {}) {
+  const positions = [
+    [27, 30],
+    [55, 62],
+    [72, 26],
+    [42, 77],
+    [82, 56],
+    [16, 68],
+  ];
+  const warningTime = (event) => {
+    const parsed = new Date(event.time);
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed.toLocaleString("zh-CN", {
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      });
+    }
+    if (/^\d{2}:\d{2}$/.test(event.time || "")) {
+      const source = event.createdAt ? new Date(event.createdAt) : new Date("2026-12-12T00:00:00+08:00");
+      const date = Number.isNaN(source.getTime())
+        ? "2026.12.12"
+        : `${source.getFullYear()}.${String(source.getMonth() + 1).padStart(2, "0")}.${String(source.getDate()).padStart(2, "0")}`;
+      return `${date} ${event.time}`;
+    }
+    return event.createdAt ? new Date(event.createdAt).toLocaleString("zh-CN", { hour12: false }) : "时间待确认";
+  };
+  const eventMarkup = events.length
+    ? events
+        .map((event, index) => {
+          const [left, top] = positions[index % positions.length];
+          return `
+            <button type="button" class="map-event-pin ${String(event.priority || "s3").toLowerCase()}" style="left:${left}%;top:${top}%" data-map-event="${escapeHtml(event.id)}" aria-label="${escapeHtml(event.title)}" title="${escapeHtml(event.title)}"></button>
+            <div class="map-event-popover" data-map-popover="${escapeHtml(event.id)}" hidden style="left:${Math.min(78, Math.max(22, left))}%;top:${top}%">
+              <strong>${escapeHtml(event.title)}</strong>
+              <span>预警时间：${escapeHtml(warningTime(event))}</span>
+            </div>
+          `;
+        })
+        .join("")
+    : "";
   return `
     <div class="map-card">
       <div class="map-toolbar">
@@ -196,7 +277,7 @@ export function mapCanvas({
         <div class="roi-area roi-b"><span class="roi-tag">ROI-02 排水口</span></div>
         ${showNoFly ? '<div class="no-fly-zone"><span>临时禁飞区</span></div>' : ""}
         ${
-          eventPins
+          eventPins && !events.length
             ? `
               <i class="map-event-pin s0 pin-a" title="S0 事件"></i>
               <i class="map-event-pin s1 pin-b" title="S1 事件"></i>
@@ -206,13 +287,14 @@ export function mapCanvas({
             `
             : ""
         }
+        ${eventMarkup}
         ${showRoute ? '<div id="route-overlay" data-route-map="true"></div>' : ""}
       </div>
       <div class="map-legend">
         ${priorityBadge("S0")}
         ${priorityBadge("S1")}
         ${priorityBadge("S2")}
-        <span>点击地图可添加航点</span>
+        <span>${events.length ? "点击标记查看预警" : "点击地图可添加航点"}</span>
       </div>
     </div>
   `;
@@ -277,4 +359,8 @@ export function selectOptions(values, selected) {
         `<option value="${escapeHtml(value)}" ${value === selected ? "selected" : ""}>${escapeHtml(value)}</option>`,
     )
     .join("");
+}
+
+if (typeof window !== "undefined") {
+  window.setInterval(() => refreshDeadlineLabels(), 30000);
 }

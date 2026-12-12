@@ -3,8 +3,8 @@ import {
   FLIGHT_RECORDS,
   FLIGHT_TASKS,
   RECTIFICATION_RECORDS,
+  ROI_ITEMS,
   ROUTE_DEFAULT_POINTS,
-  ROUTE_ROIS,
   WORK_ORDERS,
 } from "./data.js";
 import {
@@ -58,11 +58,12 @@ function fieldTasks(fieldPosition = "pilot") {
   `;
 }
 
-function routeMapMarkup() {
+function routeMapMarkup(task, taskRois) {
+  const overlayRois = taskRois.slice(0, 2);
   return `
     <div class="route-map-wrap" id="route-map">
       <div class="map-toolbar">
-        <span class="map-title-chip">校园试飞区 · 航线草稿</span>
+        <span class="map-title-chip">${escapeHtml(task.region)} · ${escapeHtml(task.title)}</span>
         <div class="map-layer-tools">
           <button class="map-layer-chip active" type="button" data-action="route-layer">标准</button>
           <button class="map-layer-chip" type="button" data-action="route-layer">卫星</button>
@@ -83,8 +84,8 @@ function routeMapMarkup() {
         <div class="map-road vertical-2"></div>
         <div class="map-park"></div>
         <div class="water"></div>
-        <div class="roi-area roi-a"><span class="roi-tag">ROI-01 消防通道</span></div>
-        <div class="roi-area roi-b"><span class="roi-tag">ROI-02 围挡</span></div>
+        ${overlayRois[0] ? `<div class="roi-area roi-a"><span class="roi-tag">${escapeHtml(overlayRois[0].name)}</span></div>` : ""}
+        ${overlayRois[1] ? `<div class="roi-area roi-b"><span class="roi-tag">${escapeHtml(overlayRois[1].name)}</span></div>` : ""}
         <div class="no-fly-zone"><span>临时禁飞区</span></div>
         <svg class="route-line" id="route-line" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
       </div>
@@ -93,38 +94,42 @@ function routeMapMarkup() {
   `;
 }
 
-function fieldRoute() {
+function fieldRoute(task, taskRois) {
+  routePoints = ROUTE_DEFAULT_POINTS.map((point, index) => ({
+    ...point,
+    index: index + 1,
+  }));
   return `
     ${pageHead(
       "航线设计工作台",
       "飞手接收 ROI 后自主设计观察点、航点、拍照动作和架次；系统不自动生成最终航线。",
-      `<span class="status-pill status-blue">TASK-1207-001 · V3 草稿</span>`,
+      slaText(task.deadline, task.deadlineTone, task.deadlineAt),
     )}
     <section class="route-workbench">
       <aside class="route-panel left">
         <div class="route-section">
-          <div class="route-section-title">任务包 <span>TASK-1207-001</span></div>
+          <div class="route-section-title">任务包 <span>${escapeHtml(task.id)}</span></div>
           <div class="mission-summary">
-            <h3>学苑路消防通道周期巡飞</h3>
-            <p>飞手接收业务目标与 ROI，航线、观察点、高度和拍照动作全部由飞手确认。</p>
+            <h3>${escapeHtml(task.title)}</h3>
+            <p>${escapeHtml(task.requirement || "飞手接收业务目标与 ROI，航线、观察点、高度和拍照动作全部由飞手确认。")}</p>
             <div class="mission-tags">
-              ${priorityBadge("S0")}
-              <span class="mission-tag">14:30 截止</span>
-              <span class="mission-tag">6 个 ROI</span>
+              ${priorityBadge(task.priority)}
+              <span class="mission-tag">${escapeHtml(task.deadline)}</span>
+              <span class="mission-tag">${taskRois.length} 个 ROI</span>
             </div>
           </div>
         </div>
         <div class="route-section">
           <div class="route-section-title">ROI 列表 <span>只读</span></div>
           <div class="roi-route-list">
-            ${ROUTE_ROIS.map(
+            ${taskRois.length ? taskRois.map(
               (roi) => `
                 <div class="roi-route-item">
-                  <div><b>${escapeHtml(roi.id)} ${escapeHtml(roi.label)}</b><br><span>${escapeHtml(roi.note)}</span></div>
+                  <div><b>${escapeHtml(roi.id)} ${escapeHtml(roi.name)}</b><br><span>${escapeHtml(roi.region)} · ${escapeHtml(roi.requirement)}</span></div>
                   <span>ROI</span>
                 </div>
               `,
-            ).join("")}
+            ).join("") : '<p class="citizen-muted">该任务尚未绑定 ROI，请联系业务运营补充。</p>'}
           </div>
         </div>
         <div class="route-section">
@@ -137,7 +142,7 @@ function fieldRoute() {
         </div>
       </aside>
 
-      ${routeMapMarkup()}
+      ${routeMapMarkup(task, taskRois)}
 
       <aside class="route-panel right">
         <div class="route-section">
@@ -181,11 +186,26 @@ function fieldRoute() {
         <div class="route-footer-actions">
           <button class="ghost-btn" data-action="clear-route">清空航点</button>
           <button class="secondary-btn" data-action="validate-route">基础校验</button>
-          <button class="primary-btn" data-action="save-route">保存航线草稿</button>
+          <button class="primary-btn" data-action="save-route">保存并校验</button>
+          <button class="ghost-btn" type="button" disabled title="地图禁飞区、建筑缓冲和飞机性能参数接入后才能提交执行">提交执行（待接入）</button>
         </div>
       </footer>
     </section>
   `;
+}
+
+function resolveTaskRois(task) {
+  if (!task) return [];
+  const explicit = Array.isArray(task.roiIds)
+    ? ROI_ITEMS.filter((roi) => task.roiIds.includes(roi.id))
+    : [];
+  if (explicit.length) return explicit;
+  const regionTokens = String(task.region || "")
+    .split(/[\/、,，\s]+/)
+    .filter(Boolean);
+  return ROI_ITEMS.filter((roi) =>
+    regionTokens.some((token) => roi.region.includes(token) || token.includes(roi.region)),
+  );
 }
 
 function fieldFlight() {
@@ -371,12 +391,20 @@ const pages = {
 export function renderFieldPage(pageId, {
   rectificationWorkOrderId,
   fieldPosition = "pilot",
+  routeTaskId = "",
 } = {}) {
   if (pageId === "field-tasks") {
     return fieldTasks(fieldPosition);
   }
   if (pageId === "field-rectify") {
     return fieldRectify(rectificationWorkOrderId);
+  }
+  if (pageId === "field-route") {
+    const task =
+      FLIGHT_TASKS.find((item) => item.id === routeTaskId) ||
+      FLIGHT_TASKS[0];
+    if (!task) return fieldTasks(fieldPosition);
+    return fieldRoute(task, resolveTaskRois(task));
   }
   return (pages[pageId] || (() => fieldTasks(fieldPosition)))();
 }

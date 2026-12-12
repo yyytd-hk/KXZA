@@ -299,6 +299,8 @@ keyword, category, priority, region, type, page, pageSize
 }
 ```
 
+`geometry` 可保存运营端圈选或导入的 Polygon / MultiPolygon 范围；任务通过 `roiIds` 引用这些 ROI。
+
 ### `PUT /api/rois/{roiId}`
 
 ### `DELETE /api/rois/{roiId}`
@@ -349,6 +351,8 @@ priority, status, source, region, ownerId, keyword, page, pageSize
   "responsibleDepartmentId": "dept-drainage"
 }
 ```
+
+截止时间同时保存 `deadlineAt`（ISO 8601）和用于兼容展示的 `deadline`；任务通过 `roiIds` 绑定具体 ROI，飞手航线页只读加载该任务绑定的 ROI。
 
 ### `POST /api/tasks/{taskId}/dispatch`
 

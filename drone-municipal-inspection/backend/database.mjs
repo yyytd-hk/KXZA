@@ -136,6 +136,7 @@ db.exec(`
     status TEXT NOT NULL,
     status_tone TEXT NOT NULL,
     deadline TEXT NOT NULL,
+    deadline_at TEXT,
     deadline_tone TEXT NOT NULL,
     requirement TEXT NOT NULL,
     owner TEXT NOT NULL,
@@ -198,6 +199,7 @@ db.exec(`
     status TEXT NOT NULL,
     board_column TEXT NOT NULL,
     deadline TEXT NOT NULL,
+    deadline_at TEXT,
     deadline_tone TEXT NOT NULL,
     note TEXT,
     capture_source TEXT,
@@ -371,6 +373,14 @@ const userColumns = db.prepare("PRAGMA table_info(users)").all();
 if (!userColumns.some((column) => column.name === "field_position")) {
   db.exec("ALTER TABLE users ADD COLUMN field_position TEXT");
 }
+const taskColumns = db.prepare("PRAGMA table_info(tasks)").all();
+if (!taskColumns.some((column) => column.name === "deadline_at")) {
+  db.exec("ALTER TABLE tasks ADD COLUMN deadline_at TEXT");
+}
+const workOrderColumns = db.prepare("PRAGMA table_info(work_orders)").all();
+if (!workOrderColumns.some((column) => column.name === "deadline_at")) {
+  db.exec("ALTER TABLE work_orders ADD COLUMN deadline_at TEXT");
+}
 migrateCitizen(db);
 const notificationColumns = db.prepare("PRAGMA table_info(notifications)").all();
 if (!notificationColumns.some((column) => column.name === "audience_department")) {
@@ -439,9 +449,9 @@ function insertSeedBusinessData() {
   const taskStatement = db.prepare(`
     INSERT OR IGNORE INTO tasks (
       id, title, type, priority, source, region, roi_count, roi_ids_json,
-      status, status_tone, deadline, deadline_tone, requirement, owner,
+      status, status_tone, deadline, deadline_at, deadline_tone, requirement, owner,
       data_scope, created_by, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?, ?, 'demo', NULL, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'demo', NULL, ?, ?)
   `);
   for (const task of TASKS) {
     taskStatement.run(
@@ -452,9 +462,11 @@ function insertSeedBusinessData() {
       task.source,
       task.region,
       Number(task.rois || 0),
+      JSON.stringify(Array.isArray(task.roiIds) ? task.roiIds : []),
       task.status,
       task.statusTone,
       task.deadline,
+      task.deadlineAt || null,
       task.deadlineTone,
       task.requirement,
       task.owner,
@@ -513,8 +525,8 @@ function insertSeedBusinessData() {
   const workOrderStatement = db.prepare(`
     INSERT OR IGNORE INTO work_orders (
       id, event_id, title, priority, department, owner, status, board_column,
-      deadline, deadline_tone, data_scope, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'demo', ?, ?)
+      deadline, deadline_at, deadline_tone, data_scope, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'demo', ?, ?)
   `);
   for (const order of WORK_ORDERS) {
     workOrderStatement.run(
@@ -527,6 +539,7 @@ function insertSeedBusinessData() {
       order.status,
       order.column,
       order.deadline,
+      order.deadlineAt || null,
       order.deadlineTone,
       now,
       now,
@@ -590,6 +603,40 @@ function insertSeedBusinessData() {
   }
 }
 
+function backfillDeadlineAt() {
+  const now = new Date();
+  const parse = (value) => {
+    const text = String(value || "");
+    const dayOffset = /今[日天]/.test(text) ? 0 : /明[日天]/.test(text) ? 1 : null;
+    const clock = text.match(/(\d{1,2}):(\d{2})/);
+    if (dayOffset != null && clock) {
+      const deadline = new Date(now);
+      deadline.setDate(deadline.getDate() + dayOffset);
+      deadline.setHours(Number(clock[1]), Number(clock[2]), 0, 0);
+      return deadline.toISOString();
+    }
+    const relative = text.match(/剩\s*(?:(\d+)\s*天)?\s*(?:(\d+)\s*小时)?\s*(?:(\d+)\s*分)?/);
+    if (relative && (relative[1] || relative[2] || relative[3])) {
+      const deadline = new Date(now);
+      deadline.setDate(deadline.getDate() + Number(relative[1] || 0));
+      deadline.setHours(deadline.getHours() + Number(relative[2] || 0));
+      deadline.setMinutes(deadline.getMinutes() + Number(relative[3] || 0));
+      return deadline.toISOString();
+    }
+    return null;
+  };
+  for (const table of ["tasks", "work_orders"]) {
+    const rows = db
+      .prepare(`SELECT id, deadline FROM ${table} WHERE deadline_at IS NULL`)
+      .all();
+    const update = db.prepare(`UPDATE ${table} SET deadline_at = ? WHERE id = ?`);
+    for (const row of rows) {
+      const deadlineAt = parse(row.deadline);
+      if (deadlineAt) update.run(deadlineAt, row.id);
+    }
+  }
+}
+
 export function initializeDatabase() {
   db.prepare(`
     UPDATE users SET field_position = 'pilot'
@@ -622,6 +669,7 @@ export function initializeDatabase() {
   if (process.env.KXZA_SEED_DEMO !== "false") {
     insertSeedBusinessData();
   }
+  backfillDeadlineAt();
   const demoSeedVersion = db
     .prepare("SELECT value FROM app_meta WHERE key = 'demo_seed_version'")
     .get()?.value;

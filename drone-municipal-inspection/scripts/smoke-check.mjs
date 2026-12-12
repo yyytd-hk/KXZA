@@ -923,6 +923,32 @@ try {
   ) {
     throw new Error(`Operations workspace page boundary is incorrect: ${JSON.stringify(opsChecks)}`);
   }
+  const mapDashboardChecks = await evaluate(`(() => {
+    const taskCard = document.querySelector(".ops-dashboard-grid > .card");
+    const mapCard = document.querySelector(".ops-dashboard-grid .map-card");
+    const pins = [...document.querySelectorAll(".map-event-pin")];
+    return {
+      taskWidth: taskCard?.getBoundingClientRect().width || 0,
+      mapWidth: mapCard?.getBoundingClientRect().width || 0,
+      pinCount: pins.length,
+      pinColors: [...new Set(pins.map((pin) => [...pin.classList].find((name) => /^s[0-3]$/.test(name))))]
+    };
+  })()`);
+  if (
+    mapDashboardChecks.mapWidth <= mapDashboardChecks.taskWidth ||
+    mapDashboardChecks.pinCount < 4 ||
+    mapDashboardChecks.pinColors.length !== 4
+  ) {
+    throw new Error(`Dashboard map layout or marker colors are invalid: ${JSON.stringify(mapDashboardChecks)}`);
+  }
+  await evaluate(`document.querySelector(".map-event-pin").click()`);
+  const mapPopoverChecks = await evaluate(`(() => {
+    const popover = [...document.querySelectorAll("[data-map-popover]")].find((item) => !item.hidden);
+    return { visible: Boolean(popover), text: popover?.innerText || "" };
+  })()`);
+  if (!mapPopoverChecks.visible || !mapPopoverChecks.text.includes("预警时间")) {
+    throw new Error(`Map event popover is missing: ${JSON.stringify(mapPopoverChecks)}`);
+  }
   await screenshot("03-operations-dashboard.png");
 
   await evaluate(`document.querySelector('[data-route="ops-review"]').click()`);
@@ -982,46 +1008,66 @@ try {
   await screenshot("08-map-import.png");
 
   await evaluate(`location.hash = "ops-verification"`);
-  await sleep(350);
+  await sleep(2200);
   const verificationUiChecks = await evaluate(`({
     title: document.title,
-    ruleCount: document.querySelectorAll(".verification-rule").length,
-    hasPhotoRule: document.body.innerText.includes("业务运营可直接验收关闭"),
-    hasManagementRule: document.body.innerText.includes("S0 事件不能由业务运营单独关闭"),
+    hasTaskPicker: Boolean(document.querySelector("[data-verification-select]")),
+    optionCount: document.querySelectorAll("[data-verification-select] option").length,
+    hasOriginalEvidence: document.body.innerText.includes("原始问题证据"),
+    hasRectificationEvidence: document.body.innerText.includes("部门整改后证据"),
     hasUavRecheckOption: document.body.innerText.includes("转无人机复检"),
-    hasDefaultAutomaticRecheck: document.body.innerText.includes("自动生成同点位复检任务")
+    hasConfirmation: document.body.innerText.includes("确认整改到位并通过验收"),
+    detailText: document.querySelector("#verification-detail")?.innerText || ""
   })`);
   if (
-    verificationUiChecks.ruleCount !== 4 ||
-    !verificationUiChecks.hasPhotoRule ||
-    !verificationUiChecks.hasManagementRule ||
+    !verificationUiChecks.hasTaskPicker ||
+    verificationUiChecks.optionCount < 1 ||
+    !verificationUiChecks.hasOriginalEvidence ||
+    !verificationUiChecks.hasRectificationEvidence ||
     !verificationUiChecks.hasUavRecheckOption ||
-    verificationUiChecks.hasDefaultAutomaticRecheck
+    !verificationUiChecks.hasConfirmation
   ) {
-    throw new Error(`Risk-based verification UI is incorrect: ${JSON.stringify(verificationUiChecks)}`);
+    throw new Error(`Dynamic verification UI is incorrect: ${JSON.stringify(verificationUiChecks)}`);
   }
   await evaluate(`document.querySelector('[data-action="submit-management-verification"]').click()`);
-  await sleep(300);
+  await sleep(600);
   const managementVerificationToast = await evaluate(
     `[...document.querySelectorAll(".toast")].map((item) => item.textContent).join(" ")`,
   );
-  if (!managementVerificationToast.includes("提交管理领导")) {
+  if (!managementVerificationToast.includes("验收通过")) {
     throw new Error("Management confirmation action did not return the expected result.");
   }
   await screenshot("09-verification.png");
 
-  await browserLogin("field", "field01", "Field01", "field-route");
+  await browserLogin("field", "field01", "Field01", "field-tasks");
+  const selectedRouteTask = await evaluate(`(() => {
+    const card = [...document.querySelectorAll("[data-task-id]")]
+      .find((item) => item.innerText.includes("暴雨预警排水口核验"));
+    const button = card?.querySelector('[data-route="field-route"]');
+    button?.click();
+    return { id: card?.dataset.taskId || "", clicked: Boolean(button) };
+  })()`);
+  if (!selectedRouteTask.clicked || selectedRouteTask.id !== "TASK-1207-002") {
+    throw new Error(`Could not open the selected task route: ${JSON.stringify(selectedRouteTask)}`);
+  }
+  await waitForExpression(`location.hash === "#field-route" && document.querySelector(".mission-summary h3")?.textContent.includes("暴雨预警排水口核验")`);
   const fieldChecks = await evaluate(`({
     title: document.title,
     hasWorkbench: Boolean(document.querySelector(".route-workbench")),
+    footerVisible: (() => { const footer = document.querySelector(".route-footer"); const rect = footer?.getBoundingClientRect(); return Boolean(rect && rect.top < innerHeight && rect.bottom <= innerHeight + 1); })(),
     waypointCount: document.querySelector("#waypoint-count")?.textContent || "",
     hasRoiList: document.body.innerText.includes("ROI 列表"),
+    taskPackage: document.querySelector(".mission-summary h3")?.textContent || "",
+    roiListText: document.querySelector(".roi-route-list")?.innerText || "",
     headingSize: getComputedStyle(document.querySelector(".page-head h1")).fontSize,
     navFontSize: getComputedStyle(document.querySelector(".nav-link")).fontSize
   })`);
   if (
     !fieldChecks.hasWorkbench ||
+    !fieldChecks.footerVisible ||
     !fieldChecks.hasRoiList ||
+    !fieldChecks.taskPackage.includes("暴雨预警排水口核验") ||
+    !fieldChecks.roiListText.includes("ROI-DRAIN-03") ||
     fieldChecks.headingSize !== "36px" ||
     fieldChecks.navFontSize !== "18px"
   ) {
@@ -1102,8 +1148,13 @@ try {
             form.elements.priority.value = "S2";
             form.elements.type.value = "人工补录";
             form.elements.region.value = "接单测试片区";
-            form.elements.rois.value = "1";
-            form.elements.deadline.value = "明日 12:00 前";
+            const deadline = new Date();
+            deadline.setDate(deadline.getDate() + 1);
+            form.elements.deadlineDate.value = deadline.toISOString().slice(0, 10);
+            form.elements.deadlineHour.value = "12";
+            form.querySelectorAll('input[name="roiIds"]').forEach((input, index) => {
+              input.checked = index === 0;
+            });
             form.elements.requirement.value = "验证运营统一下发与飞手接单流程";
             form.requestSubmit();
           })()
@@ -1147,7 +1198,10 @@ try {
             form.elements.title.value = "浏览器测试整改派单";
             form.elements.department.value = "市政设施部门";
             form.elements.owner.value = "测试整改员";
-            form.elements.deadline.value = "今日 18:00 前";
+            const deadline = new Date();
+            deadline.setDate(deadline.getDate() + 1);
+            form.elements.deadlineDate.value = deadline.toISOString().slice(0, 10);
+            form.elements.deadlineHour.value = "18";
             form.requestSubmit();
           })()
         `);

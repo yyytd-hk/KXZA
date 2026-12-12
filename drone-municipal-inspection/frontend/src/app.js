@@ -23,6 +23,7 @@ import {
   publishImportedMapLayer,
   registerImportedMapLayer,
   replaceMapLayers,
+  mountOperationsPage,
   renderOperationsPage,
 } from "./pages-operations.js";
 import {
@@ -36,6 +37,7 @@ import {
   openModal,
   priorityBadge,
   riskRows,
+  slaText,
   statusPill,
   toast,
 } from "./ui.js";
@@ -58,6 +60,7 @@ let activeRoutePlanId = null;
 let unreadNotifications = 0;
 let backendHealth = null;
 let activeRectificationWorkOrderId = "WO-1207-001";
+let activeRouteTaskId = "";
 
 const RESPONSIBILITY_DEPARTMENTS = DEPARTMENT_OPTIONS.filter((department) =>
   [
@@ -590,7 +593,7 @@ function renderAppShell(pageId) {
             role === "leader"
               ? "重点督办 · 重大审批 · 成效查看"
               : role === "operations"
-                ? "巡检调度 · 事件复核 · 派单验收"
+                ? "巡检任务 · 事件复核 · 整改工单"
                 : role === "citizen"
                   ? "拍照上报 · 进度查询 · 通知反馈"
                 : session.user.fieldPosition === "rectifier"
@@ -642,6 +645,7 @@ function renderAppShell(pageId) {
   `;
 
   mountFieldPage(allowedPage, { toast });
+  mountOperationsPage(allowedPage, { notify: toast });
   mountCitizenPage(allowedPage);
 }
 
@@ -685,9 +689,13 @@ function renderPage(role, pageId) {
   if (pageId.startsWith("citizen-")) return '<section id="citizen-feature" class="citizen-feature"></section>';
   if (role === "leader") return renderLeaderPage(pageId);
   if (role === "operations") return renderOperationsPage(pageId);
+  if (pageId === "field-route" && !activeRouteTaskId) {
+    activeRouteTaskId = FLIGHT_TASKS[0]?.id || "";
+  }
   return renderFieldPage(pageId, {
     rectificationWorkOrderId: activeRectificationWorkOrderId,
     fieldPosition: session.user.fieldPosition || "pilot",
+    routeTaskId: activeRouteTaskId,
   });
 }
 
@@ -749,13 +757,15 @@ async function hydrateDomainData(user) {
     return;
   }
 
-  const [tasks, records, unread] = await Promise.all([
+  const [tasks, records, rois, unread] = await Promise.all([
     api.getFieldTasks(),
     api.getFlightRecords(),
+    api.getRois(),
     api.getNotifications("unread"),
   ]);
   replaceArray(FLIGHT_TASKS, tasks);
   replaceArray(FLIGHT_RECORDS, records);
+  replaceArray(ROI_ITEMS, rois);
   unreadNotifications = unread.length;
 }
 
@@ -915,6 +925,48 @@ function formatDateTime(value) {
   return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString("zh-CN");
 }
 
+function dateInputValue(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function nextHourParts(now = new Date()) {
+  const next = new Date(now);
+  next.setMinutes(0, 0, 0);
+  next.setHours(next.getHours() + 1);
+  return { date: dateInputValue(next), hour: String(next.getHours()).padStart(2, "0") };
+}
+
+function deadlinePickerMarkup() {
+  const initial = nextHourParts();
+  const hours = Array.from({ length: 24 }, (_, hour) => {
+    const value = String(hour).padStart(2, "0");
+    return `<option value="${value}" ${value === initial.hour ? "selected" : ""}>${value}:00</option>`;
+  }).join("");
+  return `
+    <div class="form-grid two">
+      <label>截止日期<input name="deadlineDate" type="date" min="${dateInputValue(new Date())}" value="${initial.date}" required /></label>
+      <label>截止小时<select name="deadlineHour" required>${hours}</select></label>
+    </div>
+  `;
+}
+
+function readDeadline(form) {
+  const date = form.elements.deadlineDate.value;
+  const hour = form.elements.deadlineHour.value;
+  if (!date || !/^\d{2}$/.test(hour)) throw new Error("请选择截止日期和小时");
+  const deadlineAt = `${date}T${hour}:00:00+08:00`;
+  if (!Number.isFinite(Date.parse(deadlineAt)) || Date.parse(deadlineAt) <= Date.now()) {
+    throw new Error("截止时间必须晚于当前时间");
+  }
+  return {
+    deadlineAt,
+    deadline: `${date.replaceAll("-", ".")} ${hour}:00 前`,
+  };
+}
+
 function formatBytes(value) {
   const bytes = Number(value || 0);
   if (bytes < 1024) return `${bytes} B`;
@@ -975,7 +1027,7 @@ async function openTaskDetailModal(taskId) {
           <div class="detail-row"><span>触发来源</span><b>${escapeHtml(task.source)}</b></div>
           <div class="detail-row"><span>ROI 数量</span><b>${task.rois} 个</b></div>
           <div class="detail-row"><span>负责人</span><b>${escapeHtml(task.owner)}</b></div>
-          <div class="detail-row"><span>截止时间</span><b>${escapeHtml(task.deadline)}</b></div>
+          <div class="detail-row"><span>截止时间</span><b>${escapeHtml(task.deadline)} ${slaText(task.deadline, task.deadlineTone, task.deadlineAt)}</b></div>
           <div class="detail-row"><span>拍摄要求</span><b>${escapeHtml(task.requirement)}</b></div>
           <div class="detail-row"><span>创建时间</span><b>${escapeHtml(formatDateTime(task.createdAt))}</b></div>
           <div class="detail-row"><span>最后更新</span><b>${escapeHtml(formatDateTime(task.updatedAt))}</b></div>
@@ -1027,10 +1079,8 @@ function openWorkOrderCreateModal() {
                 </select>
               </label>
             </div>
-            <div class="form-grid two">
-              <label>负责人<input name="owner" placeholder="例如：李队员" required /></label>
-              <label>处置时限<input name="deadline" placeholder="例如：今日 16:00 前" required /></label>
-            </div>
+            <label>负责人<input name="owner" placeholder="例如：李队员" required /></label>
+            ${deadlinePickerMarkup()}
             <label>补充说明<textarea name="note" placeholder="填写处置要求、现场注意事项或验收要求"></textarea></label>
             <div class="page-note">派单后进入“待接单”，整改证据仍需通过 App 现场拍摄并提交业务运营验收。</div>
           </div>
@@ -1047,21 +1097,27 @@ function openWorkOrderCreateModal() {
         root.querySelector("#work-order-form").addEventListener("submit", async (event) => {
           event.preventDefault();
           const form = event.currentTarget;
-          await api.createWorkOrder({
-            eventId: form.elements.eventId.value || null,
-            title: form.elements.title.value.trim(),
-            priority: form.elements.priority.value,
-            department: form.elements.department.value,
-            owner: form.elements.owner.value.trim(),
-            status: "待接单",
-            column: "todo",
-            deadline: form.elements.deadline.value.trim(),
-            deadlineTone: form.elements.priority.value === "S0" ? "danger" : "warning",
-            note: form.elements.note.value.trim(),
-          });
-          close();
-          toast("整改工单已创建并派发", "success");
-          await render();
+          try {
+            const deadline = readDeadline(form);
+            await api.createWorkOrder({
+              eventId: form.elements.eventId.value || null,
+              title: form.elements.title.value.trim(),
+              priority: form.elements.priority.value,
+              department: form.elements.department.value,
+              owner: form.elements.owner.value.trim(),
+              status: "待接单",
+              column: "todo",
+              deadline: deadline.deadline,
+              deadlineAt: deadline.deadlineAt,
+              deadlineTone: form.elements.priority.value === "S0" ? "danger" : "warning",
+              note: form.elements.note.value.trim(),
+            });
+            close();
+            toast("整改工单已创建并派发", "success");
+            await render();
+          } catch (error) {
+            toast(error.message, "error");
+          }
         });
       },
     },
@@ -1093,15 +1149,37 @@ async function openWorkOrderDetailModal(workOrderId) {
         </div>
         ${handoffMarkup(workOrderHandoff(workOrder))}
         <div class="detail-list">
-          <div class="detail-row"><span>处置期限</span><b>${escapeHtml(workOrder.deadline)}</b></div>
+          <div class="detail-row"><span>处置期限</span><b>${slaText(workOrder.deadline, workOrder.deadlineTone, workOrder.deadlineAt)}</b></div>
           <div class="detail-row"><span>整改说明</span><b>${escapeHtml(workOrder.note || "尚未提交")}</b></div>
           <div class="detail-row"><span>验收决定</span><b>${escapeHtml(workOrder.reviewDecision || "待验收")}</b></div>
           <div class="detail-row"><span>验收意见</span><b>${escapeHtml(workOrder.reviewComment || "—")}</b></div>
           <div class="detail-row"><span>提交时间</span><b>${escapeHtml(formatDateTime(workOrder.submittedAt))}</b></div>
         </div>
-        <div class="modal-subhead">原始问题证据</div>
-        <div class="evidence-owner-note">由现场执行或无人机事件证据链接入；业务运营只核验，不替代现场取证。</div>
-        ${evidenceCollectionMarkup(originalEvidence, "原始航拍/事件图片尚未关联到该工单")}
+        ${
+          workOrder.sourceReport
+            ? `
+              <div class="modal-subhead">群众上报原始问题</div>
+              <div class="detail-list">
+                <div class="detail-row"><span>上报编号</span><b>${escapeHtml(workOrder.sourceReport.id)}</b></div>
+                <div class="detail-row"><span>问题类别</span><b>${escapeHtml(workOrder.sourceReport.category)}</b></div>
+                <div class="detail-row"><span>问题位置</span><b>${escapeHtml(workOrder.sourceReport.location)}</b></div>
+                <div class="detail-row"><span>问题描述</span><b>${escapeHtml(workOrder.sourceReport.description)}</b></div>
+                <div class="detail-row"><span>上报人</span><b>${escapeHtml(workOrder.sourceReport.author || "群众")}</b></div>
+                <div class="detail-row"><span>上报时间</span><b>${escapeHtml(formatDateTime(workOrder.sourceReport.createdAt))}</b></div>
+              </div>
+              ${evidenceCollectionMarkup(workOrder.sourceReport.photos, "该群众上报没有图片")}
+            `
+            : ""
+        }
+        ${
+          workOrder.eventId
+            ? `
+              <div class="modal-subhead">无人机 / 事件原始证据</div>
+              <div class="evidence-owner-note">由现场执行或无人机事件证据链接入；业务运营只核验，不替代现场取证。</div>
+              ${evidenceCollectionMarkup(originalEvidence, "原始航拍/事件图片尚未关联到该工单")}
+            `
+            : ""
+        }
         <div class="modal-subhead">部门整改证据</div>
         <div class="evidence-owner-note">由责任部门在整改完成后使用 App 现场相机上传。</div>
         ${evidenceCollectionMarkup(rectificationEvidence, "责任部门尚未提交整改照片或视频")}
@@ -1416,6 +1494,144 @@ async function openApprovalModal(id) {
   );
 }
 
+function openRoiCreateModal() {
+  openModal(
+    `
+      <div class="modal-head">
+        <h3>新增巡检 ROI</h3>
+        <button class="icon-btn" type="button" data-modal-close>×</button>
+      </div>
+      <form id="roi-create-form">
+        <div class="modal-body">
+          <div class="form-grid">
+            <label>ROI 名称<input name="name" maxlength="80" required placeholder="例如：西门排水口" /></label>
+            <div class="form-grid two">
+              <label>所属区域<input name="region" maxlength="80" required placeholder="例如：西门片区" /></label>
+              <label>风险等级
+                <select name="priority">
+                  <option value="S0">S0 高风险紧急</option>
+                  <option value="S1">S1 较高优先级</option>
+                  <option value="S2">S2 计划性维护</option>
+                  <option value="S3">S3 常态化治理</option>
+                </select>
+              </label>
+            </div>
+            <div class="form-grid two">
+              <label>ROI 类型
+                <select name="type"><option>面状 ROI</option><option>点状 ROI</option><option>线状 ROI</option></select>
+              </label>
+              <label>问题类别<input name="category" maxlength="50" placeholder="例如：排水与积水" /></label>
+            </div>
+            <label>巡检要求<textarea name="requirement" maxlength="500" required placeholder="检查内容、拍摄对象和判定要求"></textarea></label>
+            <label>规则说明<input name="rule" maxlength="200" placeholder="例如：暴雨预警触发 / 每周巡检" /></label>
+            <fieldset class="roi-draw-field">
+              <legend>ROI 范围</legend>
+              <p class="citizen-muted">在地图上依次点击至少 3 个点完成圈选，或导入 GeoJSON 面数据。</p>
+              <label class="secondary-btn file-button">导入 GeoJSON<input id="roi-file" type="file" accept=".geojson,.json,application/geo+json,application/json" /></label>
+              <div class="roi-draw-map" id="roi-draw-map">
+                <div class="map-grid-surface"></div>
+                <svg class="roi-draw-overlay" viewBox="0 0 100 100" preserveAspectRatio="none"></svg>
+              </div>
+              <span class="roi-draw-status" data-roi-draw-status>尚未圈选</span>
+            </fieldset>
+            <p class="form-error" data-roi-error hidden></p>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button class="ghost-btn" type="button" data-modal-close>取消</button>
+          <button class="primary-btn" type="submit">保存 ROI</button>
+        </div>
+      </form>
+    `,
+    {
+      width: "760px",
+      onMount(root, close) {
+        const map = root.querySelector("#roi-draw-map");
+        const overlay = root.querySelector(".roi-draw-overlay");
+        const status = root.querySelector("[data-roi-draw-status]");
+        let points = [];
+        let geometry = null;
+        const paint = () => {
+          overlay.innerHTML = points.length
+            ? `<polygon points="${points.map(([x, y]) => `${x},${y}`).join(" ")}"></polygon>${points
+                .map(([x, y], index) => `<circle cx="${x}" cy="${y}" r="1.8"><title>点 ${index + 1}</title></circle>`)
+                .join("")}`
+            : "";
+          status.textContent = points.length
+            ? `已圈选 ${points.length} 个点`
+            : geometry
+              ? "已导入面数据"
+              : "尚未圈选";
+        };
+        map.addEventListener("click", (event) => {
+          const rect = map.getBoundingClientRect();
+          points.push([
+            Number((((event.clientX - rect.left) / rect.width) * 100).toFixed(2)),
+            Number((((event.clientY - rect.top) / rect.height) * 100).toFixed(2)),
+          ]);
+          geometry = null;
+          paint();
+        });
+        root.querySelector("#roi-file").addEventListener("change", async (event) => {
+          const file = event.target.files?.[0];
+          if (!file) return;
+          try {
+            const payload = JSON.parse(await file.text());
+            const candidate = payload.type === "FeatureCollection"
+              ? payload.features?.find((item) => ["Polygon", "MultiPolygon"].includes(item.geometry?.type))?.geometry
+              : payload.type === "Feature"
+                ? payload.geometry
+                : payload;
+            if (!candidate || !["Polygon", "MultiPolygon"].includes(candidate.type)) {
+              throw new Error("文件未包含 Polygon 或 MultiPolygon 面数据");
+            }
+            geometry = candidate;
+            points = [];
+            root.querySelector("[data-roi-error]").hidden = true;
+            paint();
+          } catch (error) {
+            root.querySelector("[data-roi-error]").hidden = false;
+            root.querySelector("[data-roi-error]").textContent = error.message;
+          }
+        });
+        root.querySelector("#roi-create-form").addEventListener("submit", async (event) => {
+          event.preventDefault();
+          const form = event.currentTarget;
+          const error = root.querySelector("[data-roi-error]");
+          error.hidden = true;
+          if (!geometry && points.length < 3) {
+            error.hidden = false;
+            error.textContent = "请至少圈选 3 个点，或导入 ROI 面数据";
+            return;
+          }
+          const selectedGeometry = geometry || {
+            type: "Polygon",
+            coordinates: [[...points, points[0]].map(([x, y]) => [x, y])],
+          };
+          try {
+            await api.createRoi({
+              name: form.elements.name.value.trim(),
+              type: form.elements.type.value,
+              category: form.elements.category.value.trim() || "综合巡检",
+              priority: form.elements.priority.value,
+              region: form.elements.region.value.trim(),
+              requirement: form.elements.requirement.value.trim(),
+              rule: form.elements.rule.value.trim() || "按巡检规则执行",
+              geometry: selectedGeometry,
+            });
+            close();
+            toast("ROI 已创建并保存范围", "success");
+            await render();
+          } catch (submitError) {
+            error.hidden = false;
+            error.textContent = submitError.message;
+          }
+        });
+      },
+    },
+  );
+}
+
 function openTaskModal() {
   openModal(
     `
@@ -1445,11 +1661,19 @@ function openTaskModal() {
                 </select>
               </label>
             </div>
-            <div class="form-grid two">
-              <label>巡检区域<input name="region" placeholder="例如：东门片区" required /></label>
-              <label>ROI 数量<input name="rois" type="number" min="1" value="1" required /></label>
-            </div>
-            <label>截止时间<input name="deadline" placeholder="例如：今日 16:00 前" required /></label>
+            <label>巡检区域<input name="region" placeholder="例如：东门片区" required /></label>
+            <fieldset class="roi-select-grid">
+              <legend>选择任务 ROI <span data-roi-selection-count>已选 ${ROI_ITEMS.length} 个</span></legend>
+              ${ROI_ITEMS.map(
+                (roi) => `
+                  <label>
+                    <input type="checkbox" name="roiIds" value="${escapeHtml(roi.id)}" checked />
+                    <span><strong>${escapeHtml(roi.name)}</strong><small>${escapeHtml(roi.id)} · ${escapeHtml(roi.region)}</small></span>
+                  </label>
+                `,
+              ).join("")}
+            </fieldset>
+            ${deadlinePickerMarkup()}
             <label>拍摄要求<textarea name="requirement" placeholder="只描述业务目标和证据要求，不填写航点"></textarea></label>
             <div class="page-note">任务创建后先进入“待下发”；在任务列表中下发到现场执行组后，由飞手接单并独立设计航线。</div>
           </div>
@@ -1463,26 +1687,45 @@ function openTaskModal() {
     {
       width: "620px",
       onMount(root, close) {
+        const syncRoiCount = () => {
+          const count = root.querySelectorAll('input[name="roiIds"]:checked').length;
+          root.querySelector("[data-roi-selection-count]").textContent = `已选 ${count} 个`;
+        };
+        root.querySelectorAll('input[name="roiIds"]').forEach((input) => {
+          input.addEventListener("change", syncRoiCount);
+        });
         root.querySelector("#task-form").addEventListener("submit", async (event) => {
           event.preventDefault();
           const form = event.currentTarget;
-          await api.createTask({
-            title: form.elements.title.value.trim(),
-            priority: form.elements.priority.value,
-            type: form.elements.type.value,
-            source: `${form.elements.type.value} · 业务运营创建`,
-            region: form.elements.region.value.trim(),
-            rois: Number(form.elements.rois.value),
-            status: "待下发",
-            statusTone: "gray",
-            deadline: form.elements.deadline.value.trim(),
-            deadlineTone: form.elements.priority.value === "S0" ? "danger" : "warning",
-            requirement: form.elements.requirement.value.trim() || "按 ROI 业务要求完成证据采集",
-            owner: "待分配",
-          });
-          close();
-          toast("任务已创建，等待下发到现场执行组", "success");
-          render();
+          const roiIds = [...form.querySelectorAll('input[name="roiIds"]:checked')].map((input) => input.value);
+          if (!roiIds.length) {
+            toast("请至少选择一个任务 ROI", "error");
+            return;
+          }
+          try {
+            const deadline = readDeadline(form);
+            await api.createTask({
+              title: form.elements.title.value.trim(),
+              priority: form.elements.priority.value,
+              type: form.elements.type.value,
+              source: `${form.elements.type.value} · 业务运营创建`,
+              region: form.elements.region.value.trim(),
+              rois: roiIds.length,
+              roiIds,
+              status: "待下发",
+              statusTone: "gray",
+              deadline: deadline.deadline,
+              deadlineAt: deadline.deadlineAt,
+              deadlineTone: form.elements.priority.value === "S0" ? "danger" : "warning",
+              requirement: form.elements.requirement.value.trim() || "按 ROI 业务要求完成证据采集",
+              owner: "待分配",
+            });
+            close();
+            toast("任务已创建，等待下发到现场执行组", "success");
+            render();
+          } catch (error) {
+            toast(error.message, "error");
+          }
         });
       },
     },
@@ -1869,12 +2112,34 @@ async function publishMapLayer(layerId) {
 function bindGlobalActions() {
   document.addEventListener("click", async (event) => {
     try {
+    const mapEventButton = event.target.closest("[data-map-event]");
+    if (mapEventButton) {
+      const map = mapEventButton.closest(".demo-map");
+      map?.querySelectorAll("[data-map-popover]").forEach((item) => {
+        item.hidden = item.dataset.mapPopover !== mapEventButton.dataset.mapEvent;
+      });
+      return;
+    }
+    if (!event.target.closest("[data-map-popover]")) {
+      document.querySelectorAll("[data-map-popover]").forEach((item) => {
+        item.hidden = true;
+      });
+    }
     const routeButton = event.target.closest("[data-route]");
     if (routeButton) {
       if (routeButton.dataset.route === "field-rectify") {
         const taskCard = routeButton.closest("[data-task-id]");
         if (taskCard?.dataset.taskId) {
           activeRectificationWorkOrderId = taskCard.dataset.taskId;
+        }
+      }
+      if (routeButton.dataset.route === "field-route") {
+        const taskId =
+          routeButton.dataset.taskId ||
+          routeButton.closest("[data-task-id]")?.dataset.taskId;
+        if (taskId && taskId !== activeRouteTaskId) {
+          activeRouteTaskId = taskId;
+          activeRoutePlanId = null;
         }
       }
       navigate(routeButton.dataset.route);
@@ -2048,8 +2313,13 @@ function bindGlobalActions() {
       return;
     }
 
-    if (action === "new-roi" || action === "edit-roi") {
-      toast("已进入 ROI 框选模式，正式版将调用地图多边形绘制能力", "info");
+    if (action === "new-roi") {
+      openRoiCreateModal();
+      return;
+    }
+
+    if (action === "edit-roi") {
+      toast("ROI 编辑功能将在下一步接入", "info");
       return;
     }
 
@@ -2084,46 +2354,70 @@ function bindGlobalActions() {
     }
 
     if (action === "return-evidence") {
+      const workOrderId = actionButton.dataset.workOrderId || document.querySelector("[data-verification-select]")?.value;
+      if (!workOrderId) {
+        toast("请先选择待验收任务", "error");
+        return;
+      }
       await api.reviewRectificationEvidence({
-        workOrderId: "WO-1207-004",
+        workOrderId,
         decision: "RETURN",
         method: "PHOTO",
         comment: "要求补充全景照片或连续视频",
       });
       toast("已退回责任部门补充现场照片或连续视频", "info");
+      await render();
       return;
     }
 
     if (action === "manual-onsite-review") {
+      const workOrderId = actionButton.dataset.workOrderId || document.querySelector("[data-verification-select]")?.value;
+      if (!workOrderId) {
+        toast("请先选择待验收任务", "error");
+        return;
+      }
       await api.reviewRectificationEvidence({
-        workOrderId: "WO-1207-004",
+        workOrderId,
         decision: "ONSITE_REVIEW",
         method: "ONSITE",
         comment: "转现场监督人员独立复核",
       });
       toast("已转现场监督复核，将由人工独立确认整改结果", "success");
+      await render();
       return;
     }
 
     if (action === "request-uav-recheck" || action === "request-verification") {
+      const workOrderId = actionButton.dataset.workOrderId || document.querySelector("[data-verification-select]")?.value;
+      if (!workOrderId) {
+        toast("请先选择待验收任务", "error");
+        return;
+      }
       await api.reviewRectificationEvidence({
-        workOrderId: "WO-1207-004",
+        workOrderId,
         decision: "UAV_RECHECK",
         method: "UAV",
         comment: "证据不足或存在争议，转同点位无人机复核",
       });
       toast("已转无人机复检，等待飞手确认同点位复检航线", "success");
+      await render();
       return;
     }
 
     if (action === "submit-management-verification") {
+      const workOrderId = actionButton.dataset.workOrderId || document.querySelector("[data-verification-select]")?.value;
+      if (!workOrderId) {
+        toast("请先选择待验收任务", "error");
+        return;
+      }
       await api.reviewRectificationEvidence({
-        workOrderId: "WO-1207-004",
+        workOrderId,
         decision: "PASS",
         method: "PHOTO",
         comment: "现场照片与连续视频初验合理，提交 S0 管理确认",
       });
-      toast("现场证据初验通过，已提交管理领导进行 S0 最终确认", "success");
+      toast("整改证据验收通过；S0 工单已提交管理领导最终确认", "success");
+      await render();
       return;
     }
 
@@ -2163,13 +2457,22 @@ function bindGlobalActions() {
         return;
       }
       const route = await api.saveRoutePlan({
-        taskId: "TASK-1207-001",
+        taskId: activeRouteTaskId || FLIGHT_TASKS[0]?.id,
         version: "V3",
         waypoints: draft.waypoints,
         parameters: draft.parameters,
       });
       activeRoutePlanId = route.id;
-      toast(`航线草稿 ${route.id} 已保存，正式冻结等待地图与飞机能力接入`, "success");
+      const validation = await api.validateRoutePlan(route.id);
+      document.querySelector("#check-count").textContent = validation.valid
+        ? "基础坐标通过"
+        : `${validation.issues.length} 项待处理`;
+      toast(
+        validation.valid
+          ? `航线草稿 ${route.id} 已保存，基础坐标校验通过`
+          : `航线草稿 ${route.id} 已保存，但校验未通过：${validation.issues.join("；")}`,
+        validation.valid ? "success" : "error",
+      );
       return;
     }
 
