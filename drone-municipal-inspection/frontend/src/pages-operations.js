@@ -531,9 +531,6 @@ function opsWorkorders() {
       "事件确认后形成具体问题工单，按责任部门、区域、类别与时限派发；S0/S1 始终显示时限和超期风险。",
       `<button class="primary-btn" data-action="dispatch-workorder">新建派单</button>`,
     )}
-    <div class="page-note" style="margin-bottom:14px">
-      <strong>与巡检任务的区别：</strong>巡检任务解决“去哪里采集证据”；工单解决“已发现问题交给哪个责任部门整改和验收”。
-    </div>
     <div class="toolbar">
       <div class="toolbar-group">
         <div class="search-box"><span>⌕</span><input data-workorder-keyword aria-label="搜索整改工单" placeholder="搜索工单编号、名称、部门或负责人" /></div>

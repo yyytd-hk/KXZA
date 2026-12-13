@@ -8,18 +8,6 @@ export function activeNavigation(meta, pageId) {
   return meta.nav.find((item) => item.id === pageId || item.children?.some((child) => child.id === pageId));
 }
 
-export function workspaceMarkup(meta, pageId) {
-  const active = activeNavigation(meta, pageId);
-  return active?.children
-    ? `<label class="workspace-module-picker" for="workspace-module-${escapeHtml(active.id)}">
-        <span>${escapeHtml(active.label)}</span>
-        <select id="workspace-module-${escapeHtml(active.id)}" data-module-route aria-label="${escapeHtml(active.label)}二级模块">
-          ${active.children.map((item) => `<option value="${escapeHtml(item.id)}" ${item.id === pageId ? "selected" : ""}>${escapeHtml(item.label)}</option>`).join("")}
-        </select>
-      </label>`
-    : "";
-}
-
 export function taskHandoff(task) {
   const status = task.status || "待确认";
   const owner = task.owner || "待分配";

@@ -1,4 +1,4 @@
-import { navigationPages, activeNavigation, workspaceMarkup, handoffMarkup, taskHandoff, workOrderHandoff } from "./workspace.js";
+import { navigationPages, activeNavigation, handoffMarkup, taskHandoff, workOrderHandoff } from "./workspace.js";
 import { api, getPasswordRuleText, request, validatePassword } from "./api.js";
 import { mountCitizenFeature } from "./citizen.js";
 import {
@@ -36,6 +36,7 @@ import {
 import {
   escapeHtml,
   openModal,
+  positionToastRoot,
   priorityBadge,
   riskRows,
   slaText,
@@ -60,7 +61,7 @@ let pendingMapPreview = null;
 let activeRoutePlanId = null;
 let unreadNotifications = 0;
 let backendHealth = null;
-let activeRectificationWorkOrderId = "WO-1207-001";
+let activeRectificationWorkOrderId = "";
 let activeRouteTaskId = "";
 
 const RESPONSIBILITY_DEPARTMENTS = DEPARTMENT_OPTIONS.filter((department) =>
@@ -130,6 +131,30 @@ function getRoleForPage(pageId) {
 
 function getPageTitle(roleMeta, pageId) {
   return navigationPages(roleMeta).find((item) => item.id === pageId)?.label || "工作台";
+}
+
+function closeWorkspaceMenus(except = null) {
+  document.querySelectorAll("[data-nav-item].menu-open").forEach((item) => {
+    if (item === except) return;
+    item.classList.remove("menu-open");
+    item.querySelector("[data-nav-menu-toggle]")?.setAttribute("aria-expanded", "false");
+    item.querySelector(".nav-dropdown")?.classList.remove("open");
+  });
+}
+
+function openWorkspaceMenu(item) {
+  if (!item) return;
+  closeWorkspaceMenus(item);
+  const trigger = item.querySelector("[data-nav-menu-toggle]");
+  const dropdown = item.querySelector(".nav-dropdown");
+  if (!trigger || !dropdown) return;
+  const rect = trigger.getBoundingClientRect();
+  const menuWidth = 240;
+  dropdown.style.left = `${Math.max(12, Math.min(rect.left, window.innerWidth - menuWidth - 12))}px`;
+  dropdown.style.top = `${Math.round(rect.bottom + 8)}px`;
+  item.classList.add("menu-open");
+  trigger.setAttribute("aria-expanded", "true");
+  dropdown.classList.add("open");
 }
 
 async function refreshCaptcha() {
@@ -577,15 +602,38 @@ function renderAppShell(pageId) {
         </div>
         <nav class="side-nav" aria-label="${escapeHtml(roleMeta.label)}导航">
           ${roleMeta.nav
-            .map(
-              (item) => `
-                <button class="nav-link ${item === activeNavigation(roleMeta, allowedPage) ? "active" : ""}" data-route="${item.id}">
-                  <span class="nav-icon">${item.icon}</span>
-                  <span>${item.label}</span>
-                  ${item.id === "ops-citizen-reports" ? `<b class="citizen-queue-count" aria-label="待受理数量">${citizenPending}</b>` : ""}
-                </button>
-              `,
-            )
+            .map((item) => {
+              const isActive = item === activeNavigation(roleMeta, allowedPage);
+              const queueBadge = item.id === "ops-citizen-reports"
+                ? `<b class="citizen-queue-count" aria-label="待受理数量">${citizenPending}</b>`
+                : "";
+              if (!item.children?.length) {
+                return `
+                  <button class="nav-link ${isActive ? "active" : ""}" data-route="${item.id}" ${isActive ? 'aria-current="page"' : ""}>
+                    <span class="nav-icon">${item.icon}</span>
+                    <span>${item.label}</span>
+                    ${queueBadge}
+                  </button>
+                `;
+              }
+              return `
+                <div class="nav-item has-children" data-nav-item>
+                  <button class="nav-link ${isActive ? "active" : ""}" type="button" data-nav-menu-toggle aria-haspopup="menu" aria-expanded="false">
+                    <span class="nav-icon">${item.icon}</span>
+                    <span>${item.label}</span>
+                    <span class="nav-caret" aria-hidden="true">⌄</span>
+                  </button>
+                  <div class="nav-dropdown" role="menu" aria-label="${escapeHtml(item.label)}子功能">
+                    ${item.children.map((child) => `
+                      <button class="nav-dropdown-item ${child.id === allowedPage ? "active" : ""}" type="button" role="menuitem" data-route="${child.id}" ${child.id === allowedPage ? 'aria-current="page"' : ""}>
+                        <span>${escapeHtml(child.label)}</span>
+                        ${child.id === allowedPage ? '<b aria-hidden="true">✓</b>' : ""}
+                      </button>
+                    `).join("")}
+                  </div>
+                </div>
+              `;
+            })
             .join("")}
         </nav>
         <div class="sidebar-foot">
@@ -640,11 +688,13 @@ function renderAppShell(pageId) {
             </div>
           </div>
         </header>
-        <main class="content">${workspaceMarkup(roleMeta, allowedPage)}${renderPage(role, allowedPage)}</main>
+        <main class="content">${renderPage(role, allowedPage)}</main>
       </div>
     </div>
   `;
 
+  positionToastRoot();
+  window.requestAnimationFrame(positionToastRoot);
   mountFieldPage(allowedPage, { toast });
   mountOperationsPage(allowedPage, { notify: toast });
   mountCitizenPage(allowedPage);
@@ -1947,7 +1997,7 @@ async function openEventModal(eventId) {
             ${priorityBadge(event?.priority || "S1")}
             ${statusPill(event?.status || "待复核", "orange")}
           </div>
-          <h3 style="margin:0;color:var(--navy-900);font-size:16px">${escapeHtml(event?.title || "疑似事件")}</h3>
+          <h3 class="event-review-title">${escapeHtml(event?.title || "疑似事件")}</h3>
           <div class="detail-list">
             <div class="detail-row"><span>来源</span><b>${escapeHtml(event?.source || "视觉识别")}</b></div>
             <div class="detail-row"><span>置信度</span><b>${escapeHtml(event?.confidence || "88%")}</b></div>
@@ -1965,16 +2015,17 @@ async function openEventModal(eventId) {
         <button class="primary-btn" type="button" data-action="confirm-event" data-id="${escapeHtml(eventId)}">确认并派单</button>
       </div>
     `,
-    { width: "820px" },
+    { width: "820px", modalClass: "event-review-modal" },
   );
 }
 
 function openRectificationModal() {
-  const workOrder =
-    WORK_ORDERS.find((item) => item.id === activeRectificationWorkOrderId) ||
-    WORK_ORDERS.find((item) => item.column !== "closed") ||
-    WORK_ORDERS[0];
-  if (!workOrder || !["todo", "doing"].includes(workOrder.column)) {
+  const workOrder = WORK_ORDERS.find((item) => item.id === activeRectificationWorkOrderId);
+  if (!workOrder) {
+    toast("请先选择需要整改的任务", "info");
+    return;
+  }
+  if (!["todo", "doing"].includes(workOrder.column)) {
     toast("当前工单已提交或已关闭，请查看处理进度。", "info");
     return;
   }
@@ -2312,6 +2363,15 @@ async function publishMapLayer(layerId) {
 function bindGlobalActions() {
   document.addEventListener("click", async (event) => {
     try {
+    const navMenuToggle = event.target.closest("[data-nav-menu-toggle]");
+    if (navMenuToggle) {
+      const item = navMenuToggle.closest("[data-nav-item]");
+      openWorkspaceMenu(item);
+      return;
+    }
+    if (!event.target.closest("[data-nav-item].has-children")) {
+      closeWorkspaceMenus();
+    }
     const mapEventButton = event.target.closest("[data-map-event]");
     if (mapEventButton) {
       openDispatchedTaskDetail("", mapEventButton.dataset.mapEvent);
@@ -2328,6 +2388,8 @@ function bindGlobalActions() {
         const taskCard = routeButton.closest("[data-task-id]");
         if (taskCard?.dataset.taskId) {
           activeRectificationWorkOrderId = taskCard.dataset.taskId;
+        } else {
+          activeRectificationWorkOrderId = "";
         }
       }
       if (routeButton.dataset.route === "field-route") {
@@ -2339,6 +2401,7 @@ function bindGlobalActions() {
           activeRoutePlanId = null;
         }
       }
+      closeWorkspaceMenus();
       navigate(routeButton.dataset.route);
       return;
     }
@@ -2724,6 +2787,7 @@ function bindGlobalActions() {
   });
 
   document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeWorkspaceMenus();
     const button = event.target.closest('[role="button"][data-action]');
     if (button && ["Enter", " "].includes(event.key)) {
       event.preventDefault();
@@ -2732,8 +2796,9 @@ function bindGlobalActions() {
   });
 
   document.addEventListener("change", (event) => {
-    if (event.target.matches("[data-module-route]")) {
-      navigate(event.target.value);
+    if (event.target.matches("[data-rectification-task-select]")) {
+      activeRectificationWorkOrderId = event.target.value;
+      void render();
       return;
     }
     if (event.target.id === "map-file-input" && event.target.files?.[0]) {
@@ -2762,6 +2827,37 @@ function bindGlobalActions() {
     const file = event.dataTransfer?.files?.[0];
     if (file) void previewMapFile(file);
   });
+
+  document.addEventListener("pointerover", (event) => {
+    const item = event.target.closest("[data-nav-item].has-children");
+    if (item && !item.contains(event.relatedTarget)) openWorkspaceMenu(item);
+  });
+
+  document.addEventListener("pointerout", (event) => {
+    const item = event.target.closest("[data-nav-item].has-children");
+    if (item && !item.contains(event.relatedTarget)) {
+      item.classList.remove("menu-open");
+      item.querySelector("[data-nav-menu-toggle]")?.setAttribute("aria-expanded", "false");
+      item.querySelector(".nav-dropdown")?.classList.remove("open");
+    }
+  });
+
+  document.addEventListener("focusin", (event) => {
+    const item = event.target.closest("[data-nav-item].has-children");
+    if (item) openWorkspaceMenu(item);
+  });
+
+  document.addEventListener("focusout", (event) => {
+    const item = event.target.closest("[data-nav-item].has-children");
+    if (item && !item.contains(event.relatedTarget)) {
+      item.classList.remove("menu-open");
+      item.querySelector("[data-nav-menu-toggle]")?.setAttribute("aria-expanded", "false");
+      item.querySelector(".nav-dropdown")?.classList.remove("open");
+    }
+  });
+
+  window.addEventListener("scroll", () => closeWorkspaceMenus(), true);
+  window.addEventListener("resize", () => closeWorkspaceMenus());
 
   document.addEventListener("click", (event) => {
     const menu = document.querySelector("#user-dropdown");

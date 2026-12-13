@@ -371,8 +371,21 @@ export function openModal(content, { width = "520px", onMount, modalClass = "" }
   return close;
 }
 
+export function positionToastRoot() {
+  const root = document.querySelector("#toast-root");
+  const shell = document.querySelector(".app-shell");
+  if (root && shell) {
+    const sidebarBottom = document.querySelector(".app-shell .sidebar")?.getBoundingClientRect().bottom || 0;
+    const topbarBottom = document.querySelector(".app-shell .topbar")?.getBoundingClientRect().bottom || 0;
+    root.style.top = `${Math.max(86, Math.round(Math.max(sidebarBottom, topbarBottom) + 12))}px`;
+  } else if (root) {
+    root.style.top = "";
+  }
+}
+
 export function toast(message, tone = "info") {
   const root = document.querySelector("#toast-root");
+  positionToastRoot();
   const item = document.createElement("div");
   item.className = `toast ${tone}`;
   item.textContent = message;

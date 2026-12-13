@@ -329,13 +329,29 @@ async function checkCitizenBrowser() {
     innerWidth,
     hasCamera: Boolean(document.querySelector('input[capture="environment"]')),
     appShell: Boolean(document.querySelector(".app-shell.role-citizen")),
+    centeredReportPage: document.querySelector("#citizen-feature")?.classList.contains("citizen-feature-new-report") || false,
+    headingAlign: getComputedStyle(document.querySelector(".citizen-feature-new-report .citizen-heading")).textAlign,
+    toastBelowHeader: (() => {
+      const toast = document.querySelector("#toast-root .toast");
+      if (!toast) return true;
+      const top = toast.getBoundingClientRect().top;
+      const headerBottom = Math.max(
+        document.querySelector(".app-shell .sidebar")?.getBoundingClientRect().bottom || 0,
+        document.querySelector(".app-shell .topbar")?.getBoundingClientRect().bottom || 0
+      );
+      return top >= headerBottom - 1;
+    })(),
     featureWidth: document.querySelector("#citizen-feature")?.getBoundingClientRect().width || 0,
     overflowing: [...document.querySelectorAll("body *")]
       .filter((item) => item.getBoundingClientRect().right > innerWidth + 1)
       .slice(0, 8)
       .map((item) => ({ tag: item.tagName, className: item.className, right: item.getBoundingClientRect().right }))
   })`);
-  const citizenMobileFits = citizenMobileState.scrollWidth <= citizenMobileState.innerWidth && citizenMobileState.hasCamera;
+  const citizenMobileFits = citizenMobileState.scrollWidth <= citizenMobileState.innerWidth &&
+    citizenMobileState.hasCamera &&
+    citizenMobileState.centeredReportPage &&
+    citizenMobileState.headingAlign === "center" &&
+    citizenMobileState.toastBelowHeader;
   if (!citizenMobileFits) {
     throw new Error(`Citizen workspace overflows the mobile viewport or lacks camera input: ${JSON.stringify(citizenMobileState)}`);
   }
@@ -473,7 +489,14 @@ async function checkCitizenBrowser() {
     topbar: Boolean(document.querySelector(".app-shell.role-citizen .topbar")),
     navLabels: [...document.querySelectorAll(".app-shell.role-citizen .nav-link")].map((item) => item.textContent.trim()),
     hasRewardRoute: Boolean(document.querySelector('[data-route="citizen-rewards"]')),
-    hasRewardText: document.body.innerText.includes("积分与兑换")
+    hasRewardText: document.body.innerText.includes("积分与兑换"),
+    timelineCount: document.querySelectorAll(".citizen-timeline li").length,
+    timelineHeadDisplay: getComputedStyle(document.querySelector(".citizen-timeline-head")).display,
+    timelineFits: [...document.querySelectorAll(".citizen-timeline li")].every((item) => {
+      const box = item.getBoundingClientRect();
+      const time = item.querySelector("time")?.getBoundingClientRect();
+      return !time || (time.left >= box.left - 1 && time.right <= box.right + 1);
+    })
   })`);
   if (
     !citizenLayout.appShell ||
@@ -481,7 +504,10 @@ async function checkCitizenBrowser() {
     !citizenLayout.topbar ||
     citizenLayout.navLabels.length !== 2 ||
     citizenLayout.hasRewardRoute ||
-    citizenLayout.hasRewardText
+    citizenLayout.hasRewardText ||
+    citizenLayout.timelineCount < 4 ||
+    citizenLayout.timelineHeadDisplay !== "grid" ||
+    !citizenLayout.timelineFits
   ) {
     throw new Error(`Citizen workspace layout is inconsistent: ${JSON.stringify(citizenLayout)}`);
   }
@@ -1155,16 +1181,31 @@ try {
   await evaluate(`document.querySelector("#modal-root [data-modal-close]").click()`);
   await screenshot("03-operations-dashboard.png");
 
-  await evaluate(`document.querySelector('[data-route="ops-tasks"]').click()`);
-  await waitForExpression(`Boolean(document.querySelector('[data-module-route] option[value="ops-events"]'))`);
-  await evaluate(`
+  const navHoverState = await evaluate(`
     (() => {
-      const select = document.querySelector("[data-module-route]");
-      select.value = "ops-events";
-      select.dispatchEvent(new Event("change", { bubbles: true }));
+      const item = [...document.querySelectorAll("[data-nav-item].has-children")]
+        .find((node) => node.textContent.includes("巡检任务"));
+      item?.querySelector("[data-nav-menu-toggle]")?.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+      return {
+        exists: Boolean(item),
+        open: item?.classList.contains("menu-open") || false,
+        optionCount: item?.querySelectorAll(".nav-dropdown [data-route]").length || 0
+      };
     })()
   `);
-  await waitForExpression(`location.hash === "#ops-events" && document.querySelector('.nav-link.active')?.dataset.route === "ops-tasks"`);
+  if (!navHoverState.exists || !navHoverState.open || navHoverState.optionCount < 3) {
+    throw new Error(`Hover navigation dropdown failed: ${JSON.stringify(navHoverState)}`);
+  }
+  await sleep(220);
+  await screenshot("03a-navigation-dropdown.png");
+  await evaluate(`
+    (() => {
+      const item = [...document.querySelectorAll("[data-nav-item].has-children")]
+        .find((node) => node.textContent.includes("巡检任务"));
+      item?.querySelector('.nav-dropdown [data-route="ops-events"]')?.click();
+    })()
+  `);
+  await waitForExpression(`location.hash === "#ops-events" && [...document.querySelectorAll(".nav-link.active")].some((item) => item.textContent.includes("巡检任务"))`);
   await sleep(350);
   await evaluate(`
     (() => {
@@ -1250,6 +1291,20 @@ try {
   await screenshot("09-verification.png");
 
   await browserLogin("field", "field01", "Field01", "field-tasks");
+  const pilotNavHover = await evaluate(`
+    (() => {
+      const item = [...document.querySelectorAll("[data-nav-item].has-children")]
+        .find((node) => node.textContent.includes("航线与执行"));
+      item?.querySelector("[data-nav-menu-toggle]")?.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+      return {
+        open: item?.classList.contains("menu-open") || false,
+        labels: [...(item?.querySelectorAll(".nav-dropdown-item span") || [])].map((node) => node.textContent.trim())
+      };
+    })()
+  `);
+  if (!pilotNavHover.open || !pilotNavHover.labels.includes("航线设计") || !pilotNavHover.labels.includes("飞行执行")) {
+    throw new Error(`Pilot hover navigation failed: ${JSON.stringify(pilotNavHover)}`);
+  }
   const selectedRouteTask = await evaluate(`(() => {
     const card = [...document.querySelectorAll("[data-task-id]")]
       .find((item) => item.innerText.includes("暴雨预警排水口核验"));
@@ -1342,6 +1397,28 @@ try {
         pageState.bodyLength < 80
       ) {
         throw new Error(`Page smoke check failed: ${role}/${page}`);
+      }
+      if (page === "ops-review") {
+        await evaluate(`document.querySelector('[data-action="open-event"]').click()`);
+        await waitForExpression(`Boolean(document.querySelector(".event-review-modal"))`);
+        const eventModalFonts = await evaluate(`({
+          title: parseFloat(getComputedStyle(document.querySelector(".event-review-modal .event-review-title")).fontSize),
+          detail: parseFloat(getComputedStyle(document.querySelector(".event-review-modal .detail-row")).fontSize),
+          note: parseFloat(getComputedStyle(document.querySelector(".event-review-modal .page-note")).fontSize)
+        })`);
+        if (eventModalFonts.title < 19 || eventModalFonts.detail < 15 || eventModalFonts.note < 14) {
+          throw new Error(`Event review modal typography is too small: ${JSON.stringify(eventModalFonts)}`);
+        }
+        await screenshot("09a-event-review-modal.png");
+        await evaluate(`document.querySelector("#modal-root [data-modal-close]").click()`);
+      }
+      if (page === "ops-workorders") {
+        const differenceBoxRemoved = await evaluate(
+          `!document.body.innerText.includes("与巡检任务的区别") && !document.querySelector("#modal-root .page-note")`,
+        );
+        if (!differenceBoxRemoved) {
+          throw new Error("Work-order distinction box should be removed.");
+        }
       }
       if (page === "ops-tasks") {
         await evaluate(`document.querySelector('[data-action="view-task"]').click()`);
@@ -1583,6 +1660,23 @@ try {
       `Rectifier workspace boundary is incorrect: ${JSON.stringify(rectifierWorkspaceChecks)}`,
     );
   }
+  await evaluate(`document.querySelector('[data-route="field-rectify"]').click()`);
+  await waitForExpression(`location.hash === "#field-rectify" && Boolean(document.querySelector("[data-rectification-task-select]"))`);
+  const rectificationSelectionGate = await evaluate(`({
+    selectedValue: document.querySelector("[data-rectification-task-select]")?.value || "",
+    hasEmptyInstruction: document.body.innerText.includes("尚未选择整改任务"),
+    hasUploadButton: Boolean(document.querySelector('[data-action="open-rectification"]'))
+  })`);
+  if (
+    rectificationSelectionGate.selectedValue ||
+    !rectificationSelectionGate.hasEmptyInstruction ||
+    rectificationSelectionGate.hasUploadButton
+  ) {
+    throw new Error(`Rectification task selection gate is invalid: ${JSON.stringify(rectificationSelectionGate)}`);
+  }
+  await screenshot("14a-rectification-task-selection.png");
+  await evaluate(`document.querySelector('[data-route="field-tasks"]').click()`);
+  await waitForExpression(`location.hash === "#field-tasks" && Boolean(document.querySelector('.task-card[data-task-id="WO-1207-004"]'))`);
 
   await evaluate(`
     (async () => {
@@ -1638,7 +1732,10 @@ try {
     hash: location.hash,
     title: document.title,
     hasWorkOrder: document.body.innerText.includes("WO-1207-004"),
+    hasTaskSelect: Boolean(document.querySelector("[data-rectification-task-select]")),
+    selectedTask: document.querySelector("[data-rectification-task-select]")?.value || "",
     submitDisabled: document.querySelector('[data-action="open-rectification"]')?.disabled,
+    submitOutsideCard: document.querySelector('[data-action="open-rectification"]')?.closest(".card") === null,
     nextOwner: document.querySelector(".handoff-strip")?.innerText || "",
     hasAppCamera: document.body.innerText.includes("必须使用 App 相机现场拍摄"),
     hasPhotoVerification: document.body.innerText.includes("业务运营现场照片初验"),
@@ -1648,7 +1745,10 @@ try {
     rectifierPageChecks.hash !== "#field-rectify" ||
     !rectifierPageChecks.title.includes("整改反馈") ||
     !rectifierPageChecks.hasWorkOrder ||
+    !rectifierPageChecks.hasTaskSelect ||
+    rectifierPageChecks.selectedTask !== "WO-1207-004" ||
     !rectifierPageChecks.submitDisabled ||
+    !rectifierPageChecks.submitOutsideCard ||
     !rectifierPageChecks.nextOwner.includes("业务运营") ||
     !rectifierPageChecks.hasAppCamera ||
     !rectifierPageChecks.hasPhotoVerification ||

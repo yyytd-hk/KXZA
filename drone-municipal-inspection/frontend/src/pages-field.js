@@ -543,18 +543,44 @@ function fieldRectificationRecords() {
 }
 
 function fieldRectify(workOrderId) {
-  const workOrder =
-    WORK_ORDERS.find((item) => item.id === workOrderId) ||
-    WORK_ORDERS.find((item) => item.column !== "closed") ||
-    WORK_ORDERS[0];
+  const workOrder = WORK_ORDERS.find((item) => item.id === workOrderId) || null;
   const canSubmit = workOrder && ["todo", "doing"].includes(workOrder.column);
+  const taskSelector = `
+    <section class="card rectification-task-picker">
+      <div class="card-head">
+        <div>
+          <div class="card-title">1. 选择整改任务</div>
+          <div class="card-extra">先确认需要反馈的工单，再上传整改结果</div>
+        </div>
+      </div>
+      <div class="card-body">
+        <label class="rectification-task-select">
+          <span>整改任务</span>
+          <select data-rectification-task-select>
+            <option value="">请选择需要整改的任务</option>
+            ${WORK_ORDERS.map((item) => `
+              <option value="${escapeHtml(item.id)}" ${item.id === workOrder?.id ? "selected" : ""}>
+                ${escapeHtml(item.title)} · ${escapeHtml(item.status)} · ${escapeHtml(item.id)}
+              </option>
+            `).join("")}
+          </select>
+        </label>
+      </div>
+    </section>
+  `;
   return `
     ${pageHead(
       "整改反馈",
-      "整改完成后使用 App 现场拍摄带定位和时间的照片或视频，提交业务运营验收。",
+      "先选择本部门的整改任务，再核查工单要求并提交带定位和时间的现场整改结果。",
       workOrder ? statusPill(workOrder.status, "blue") : "",
     )}
-    ${workOrder ? handoffMarkup(workOrderHandoff(workOrder)) : '<div class="empty-state">当前没有整改工单。</div>'}
+    ${taskSelector}
+    ${workOrder ? `
+    <div class="rectification-step-heading">
+      <span>2. 核查任务并提交整改结果</span>
+      <small>${escapeHtml(workOrder.id)} · ${escapeHtml(workOrder.department || "责任部门待确认")}</small>
+    </div>
+    ${handoffMarkup(workOrderHandoff(workOrder))}
     <div class="review-layout">
       <section class="card">
         <div class="card-head">
@@ -592,13 +618,21 @@ function fieldRectify(workOrderId) {
             </div>
           </div>
         </section>
-        <section class="card">
-          <div class="card-body">
-            <button class="primary-btn" style="width:100%" data-action="open-rectification" ${canSubmit ? "" : "disabled"}>${canSubmit ? "填写说明并提交验收" : workOrder?.column === "closed" ? "已完成验收" : workOrder ? "已提交，等待处理" : "暂无可提交工单"}</button>
-          </div>
-        </section>
       </div>
     </div>
+    <div class="rectification-submit-action">
+      <button class="primary-btn" data-action="open-rectification" ${canSubmit ? "" : "disabled"}>${canSubmit ? "填写说明并提交验收" : workOrder.column === "closed" ? "已完成验收" : "已提交，等待处理"}</button>
+    </div>
+    ` : `
+      <section class="card rectification-empty-selection">
+        <div class="card-body">
+          <div class="empty-state">
+            <strong>尚未选择整改任务</strong>
+            <p>请先从上方下拉框选择一张需要反馈的工单。选择后才会显示任务要求、现场证据和结果上传入口。</p>
+          </div>
+        </div>
+      </section>
+    `}
   `;
 }
 

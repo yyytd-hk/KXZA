@@ -133,7 +133,13 @@ function mountReportForm(root, { report = null, getLocation, onSuccess }) {
 
 function renderHistory(report) {
   return `<h3>处理记录</h3><ol class="citizen-timeline">${report.history.map((item) =>
-    `<li><strong>${h(REPORT_STATUS[item.status])}</strong> <time>${date(item.createdAt)}</time><p>${h(item.message)}</p></li>`
+    `<li>
+      <div class="citizen-timeline-head">
+        <strong>${h(REPORT_STATUS[item.status])}</strong>
+        <time datetime="${h(item.createdAt)}">${date(item.createdAt)}</time>
+      </div>
+      <p>${h(item.message)}</p>
+    </li>`,
   ).join("")}</ol>`;
 }
 
@@ -298,6 +304,7 @@ async function mountReports(root, operator, context) {
 export function mountCitizenFeature(page, context) {
   const root = document.querySelector("#citizen-feature");
   if (!root) return;
+  root.classList.toggle("citizen-feature-new-report", page === "citizen-new");
   if (page === "citizen-new") {
     root.innerHTML = `<header class="citizen-heading"><h2>我要上报</h2><p>提交市政问题的照片和位置，处理进度可在「我的上报」查看。</p></header><div data-new-report></div>`;
     const target = root.querySelector("[data-new-report]");
