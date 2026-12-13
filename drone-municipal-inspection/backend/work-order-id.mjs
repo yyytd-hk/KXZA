@@ -5,7 +5,7 @@ const dateFormatter = new Intl.DateTimeFormat("en", {
   day: "2-digit",
 });
 
-export function workOrderDateKey(date = new Date()) {
+export function datedIdDateKey(date = new Date()) {
   const parts = Object.fromEntries(
     dateFormatter
       .formatToParts(date)
@@ -16,16 +16,17 @@ export function workOrderDateKey(date = new Date()) {
 }
 
 // Callers must hold a SQLite write transaction while allocating an ID.
-export function nextWorkOrderId(db, date = new Date()) {
-  const dateKey = workOrderDateKey(date);
-  const scope = `work_order:${dateKey}`;
+export function nextDatedId(db, prefix, table, date = new Date()) {
+  const dateKey = datedIdDateKey(date);
+  const scope = `${prefix}:${dateKey}`;
+  const suffixStart = prefix.length + 11;
   const existing = db
     .prepare(`
-      SELECT COALESCE(MAX(CAST(substr(id, 13) AS INTEGER)), 0) AS value
-      FROM work_orders
+      SELECT COALESCE(MAX(CAST(substr(id, ${suffixStart}) AS INTEGER)), 0) AS value
+      FROM ${table}
       WHERE id GLOB ?
     `)
-    .get(`WO-${dateKey}-[0-9]*`);
+    .get(`${prefix}-${dateKey}-[0-9]*`);
   const initialValue = Number(existing.value) + 1;
   const row = db
     .prepare(`
@@ -35,5 +36,9 @@ export function nextWorkOrderId(db, date = new Date()) {
       RETURNING value
     `)
     .get(scope, initialValue);
-  return `WO-${dateKey}-${String(row.value).padStart(3, "0")}`;
+  return `${prefix}-${dateKey}-${String(row.value).padStart(3, "0")}`;
+}
+
+export function nextWorkOrderId(db, date = new Date()) {
+  return nextDatedId(db, "WO", "work_orders", date);
 }

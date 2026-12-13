@@ -65,13 +65,11 @@ export const ROLE_META = {
     nav: [
       { id: "ops-dashboard", label: "待办工作台", icon: "台" },
       { id: "ops-tasks", label: "巡检任务", icon: "调", children: [
-        { id: "ops-tasks", label: "任务派发" },
+        { id: "ops-tasks", label: "任务列表" },
         { id: "ops-roi", label: "巡检区域与规则" },
+        { id: "ops-events", label: "地图与图层" },
       ] },
-      { id: "ops-review", label: "事件复核", icon: "核", children: [
-        { id: "ops-review", label: "问题复核" },
-        { id: "ops-events", label: "事件地图与图层" },
-      ] },
+      { id: "ops-review", label: "事件复核", icon: "核" },
       { id: "ops-workorders", label: "整改工单", icon: "单" },
       { id: "ops-verification", label: "整改验收", icon: "验" },
       { id: "ops-citizen-reports", label: "群众上报", icon: "报" },
@@ -446,6 +444,7 @@ export const TASKS = [
 export const EVENTS = [
   {
     id: "EVT-1207-001",
+    taskId: "TASK-1207-001",
     title: "学苑路消防通道被临时设施占用",
     priority: "S0",
     category: "消防通道",
@@ -458,6 +457,7 @@ export const EVENTS = [
   },
   {
     id: "EVT-1207-003",
+    taskId: "TASK-1207-002",
     title: "东门雨水口大面积堵塞",
     priority: "S1",
     category: "排水防涝",
@@ -470,6 +470,7 @@ export const EVENTS = [
   },
   {
     id: "EVT-1207-006",
+    taskId: "TASK-1207-003",
     title: "北环路交通信号灯存在遮挡",
     priority: "S1",
     category: "交通设施",
@@ -479,6 +480,19 @@ export const EVENTS = [
     status: "待复检",
     time: "2026-12-12T11:31:00+08:00",
     coordinates: "31.23110, 121.47288",
+  },
+  {
+    id: "EVT-1207-004",
+    taskId: "TASK-1207-004",
+    title: "中心环路北段道路裂缝扩展",
+    priority: "S2",
+    category: "道路破损",
+    source: "周度计划巡检",
+    region: "中心环路",
+    confidence: "人工确认",
+    status: "已完成",
+    time: "2026-12-12T10:05:00+08:00",
+    coordinates: "31.24105, 121.42902",
   },
   {
     id: "EVT-1207-008",
@@ -494,6 +508,7 @@ export const EVENTS = [
   },
   {
     id: "EVT-1207-012",
+    taskId: "TASK-1207-005",
     title: "中心广场垃圾桶满溢",
     priority: "S2",
     category: "市容环境",
@@ -628,6 +643,16 @@ export const ROI_ITEMS = [
     region: "学苑片区",
     requirement: "确认车辆、杂物、临时设施是否进入通道 ROI",
     rule: "每日 09:30 / 整改后提交现场证据验收",
+    geometry: {
+      type: "Polygon",
+      coordinates: [[
+        [121.42592, 31.23848],
+        [121.42734, 31.23842],
+        [121.42741, 31.23742],
+        [121.42608, 31.23735],
+        [121.42592, 31.23848],
+      ]],
+    },
   },
   {
     id: "ROI-DRAIN-03",
@@ -638,6 +663,16 @@ export const ROI_ITEMS = [
     region: "东门片区",
     requirement: "确认积水、箅子堵塞及井盖异常",
     rule: "暴雨预警触发",
+    geometry: {
+      type: "Polygon",
+      coordinates: [[
+        [121.43672, 31.23578],
+        [121.43731, 31.23576],
+        [121.43735, 31.23518],
+        [121.43676, 31.23514],
+        [121.43672, 31.23578],
+      ]],
+    },
   },
   {
     id: "ROI-SIGNAL-02",
@@ -648,6 +683,16 @@ export const ROI_ITEMS = [
     region: "北环路",
     requirement: "检查灯组物理损坏、遮挡和倾斜",
     rule: "控制平台告警触发",
+    geometry: {
+      type: "Polygon",
+      coordinates: [[
+        [121.42264, 31.24302],
+        [121.42402, 31.24295],
+        [121.42398, 31.24218],
+        [121.42260, 31.24224],
+        [121.42264, 31.24302],
+      ]],
+    },
   },
   {
     id: "ROI-MANHOLE-08",
@@ -658,6 +703,16 @@ export const ROI_ITEMS = [
     region: "东南角",
     requirement: "确认缺失、移位和周边沉降",
     rule: "现场证据验收；争议或证据不足时按需无人机复检",
+    geometry: {
+      type: "Polygon",
+      coordinates: [[
+        [121.43806, 31.22982],
+        [121.43856, 31.22980],
+        [121.43858, 31.22934],
+        [121.43808, 31.22935],
+        [121.43806, 31.22982],
+      ]],
+    },
   },
   {
     id: "ROI-ROAD-12",
@@ -668,6 +723,15 @@ export const ROI_ITEMS = [
     region: "中心环路",
     requirement: "覆盖道路中心线两侧各 6m",
     rule: "每周一计划巡检",
+    geometry: {
+      type: "LineString",
+      coordinates: [
+        [121.42810, 31.24142],
+        [121.42902, 31.24105],
+        [121.43018, 31.24072],
+        [121.43136, 31.24031],
+      ],
+    },
   },
 ];
 

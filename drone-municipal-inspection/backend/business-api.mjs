@@ -7,11 +7,10 @@ import { pipeline } from "node:stream/promises";
 import {
   BACKUP_DIRECTORY,
   EVIDENCE_DIRECTORY,
-  EXPORT_DIRECTORY,
   MAP_LAYER_DIRECTORY,
   db,
 } from "./database.mjs";
-import { nextWorkOrderId } from "./work-order-id.mjs";
+import { nextDatedId, nextWorkOrderId } from "./work-order-id.mjs";
 
 export class BusinessApiError extends Error {
   constructor(statusCode, message, code = "BUSINESS_API_ERROR") {
@@ -1082,38 +1081,45 @@ function handleTaskRoutes({ method, url, request, response, success, readJsonBod
   if (method === "POST" && url.pathname === "/api/tasks") {
     return readJsonBody(request).then((body) => {
       const user = requireRoles(currentUser, ["operations"]);
-      const id = body.id || newId("TASK");
-      const now = nowIso();
-      db.prepare(`
-        INSERT INTO tasks (
-          id, title, type, priority, source, region, roi_count, roi_ids_json,
-          status, status_tone, deadline, deadline_at, deadline_tone, requirement, owner,
-          data_scope, created_by, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
-        id,
-        requireText(body.title, "任务名称", { max: 120 }),
-        String(body.type || "人工任务"),
-        requirePriority(body.priority),
-        String(body.source || "业务运营创建"),
-        requireText(body.region, "任务区域", { max: 100 }),
-        Number(body.rois ?? body.roiIds?.length ?? 0),
-        JSON.stringify(Array.isArray(body.roiIds) ? body.roiIds : []),
-        String(body.status || "待下发"),
-        String(body.statusTone || "gray"),
-        String(body.deadline || "待排期"),
-        body.deadlineAt || null,
-        String(body.deadlineTone || "safe"),
-        String(body.requirement || "按业务要求执行"),
-        String(body.owner || "待分配"),
-        body.roiIds?.length ? "formal" : "demo",
-        user.id,
-        now,
-        now,
-      );
-      writeAudit(request, currentUser, "task.create", "task", id);
-      success(response, mapTask(db.prepare("SELECT * FROM tasks WHERE id = ?").get(id)), 201);
-      return true;
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const id = nextDatedId(db, "TASK", "tasks");
+        const now = nowIso();
+        db.prepare(`
+          INSERT INTO tasks (
+            id, title, type, priority, source, region, roi_count, roi_ids_json,
+            status, status_tone, deadline, deadline_at, deadline_tone, requirement, owner,
+            data_scope, created_by, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          id,
+          requireText(body.title, "任务名称", { max: 120 }),
+          String(body.type || "人工任务"),
+          requirePriority(body.priority),
+          String(body.source || "业务运营创建"),
+          requireText(body.region, "任务区域", { max: 100 }),
+          Number(body.rois ?? body.roiIds?.length ?? 0),
+          JSON.stringify(Array.isArray(body.roiIds) ? body.roiIds : []),
+          String(body.status || "待下发"),
+          String(body.statusTone || "gray"),
+          String(body.deadline || "待排期"),
+          body.deadlineAt || null,
+          String(body.deadlineTone || "safe"),
+          String(body.requirement || "按业务要求执行"),
+          String(body.owner || "待分配"),
+          body.roiIds?.length ? "formal" : "demo",
+          user.id,
+          now,
+          now,
+        );
+        writeAudit(request, currentUser, "task.create", "task", id);
+        db.exec("COMMIT");
+        success(response, mapTask(db.prepare("SELECT * FROM tasks WHERE id = ?").get(id)), 201);
+        return true;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
     });
   }
 
@@ -1535,6 +1541,8 @@ function handleWorkOrderRoutes({
       if (!["PASS", "RETURN", "ONSITE_REVIEW", "UAV_RECHECK"].includes(decision)) {
         throw new BusinessApiError(400, "验收决定无效", "INVALID_DECISION");
       }
+      db.exec("BEGIN IMMEDIATE");
+      try {
       let status = workOrder.status;
       let column = workOrder.board_column;
       let closedAt = null;
@@ -1643,6 +1651,7 @@ function handleWorkOrderRoutes({
           resourceId: workOrderId,
         });
       }
+      db.exec("COMMIT");
       success(response, {
         workOrder: mapWorkOrder(
           db.prepare("SELECT * FROM work_orders WHERE id = ?").get(workOrderId),
@@ -1657,6 +1666,10 @@ function handleWorkOrderRoutes({
         reviewedAt: now,
       });
       return true;
+      } catch (error) {
+        if (db.isTransaction) db.exec("ROLLBACK");
+        throw error;
+      }
     }
 
     if (action === "return") {
@@ -1788,7 +1801,16 @@ function handleLeaderRoutes({ method, url, request, response, success, readJsonB
   const urgeMatch = url.pathname.match(/^\/api\/leader\/risks\/([^/]+)\/urge$/);
   if (urgeMatch && method === "POST") {
     return readJsonBody(request).then((body) => {
-      requireRoles(currentUser, ["leader"]);
+      const user = requireRoles(currentUser, ["leader", "operations"]);
+      const risk = db
+        .prepare("SELECT * FROM risks WHERE id = ?")
+        .get(urgeMatch[1]);
+      if (!risk) {
+        throw new BusinessApiError(404, "预警事件不存在", "RISK_NOT_FOUND");
+      }
+      if (user.role === "operations" && Number(risk.urged_count || 0) >= 3) {
+        throw new BusinessApiError(409, "该事件已催促 3 次，暂时不能继续催促", "URGE_LIMIT_REACHED");
+      }
       const now = nowIso();
       const result = db.prepare(`
         UPDATE risks SET urged_count = urged_count + 1, last_urged_at = ?, updated_at = ?
@@ -1827,6 +1849,8 @@ function handleLeaderRoutes({ method, url, request, response, success, readJsonB
       if (approval.status !== "pending") {
         throw new BusinessApiError(409, "该审批事项已经处理", "APPROVAL_ALREADY_DECIDED");
       }
+      db.exec("BEGIN IMMEDIATE");
+      try {
       const status = action === "approve" ? "approved" : "rejected";
       const now = nowIso();
       db.prepare(`
@@ -1854,8 +1878,13 @@ function handleLeaderRoutes({ method, url, request, response, success, readJsonB
         resourceType: "approval",
         resourceId: approvalId,
       });
+      db.exec("COMMIT");
       success(response, mapApproval(db.prepare("SELECT * FROM approvals WHERE id = ?").get(approvalId)));
       return true;
+      } catch (error) {
+        if (db.isTransaction) db.exec("ROLLBACK");
+        throw error;
+      }
     });
   }
 
@@ -2112,6 +2141,89 @@ function handleMapRoutes({ method, url, request, response, success, readJsonBody
   return false;
 }
 
+const ROUTE_BASIC_CRITERIA = Object.freeze([
+  "航点数量为 2–120 个，必须形成可执行航线",
+  "经纬度必须有效：纬度 -90～90，经度 -180～180",
+  "飞行高度 10～120 m，巡航速度 1～15 m/s",
+  "相邻航点不得重合，单段航程不得超过 5 km",
+  "全航线总航程不得超过 30 km",
+]);
+
+function distanceMeters(a, b) {
+  const radius = 6_371_000;
+  const radians = (degrees) => (Number(degrees) * Math.PI) / 180;
+  const latitude1 = radians(a.latitude);
+  const latitude2 = radians(b.latitude);
+  const latitudeDelta = latitude2 - latitude1;
+  const longitudeDelta = radians(b.longitude - a.longitude);
+  const value =
+    Math.sin(latitudeDelta / 2) ** 2 +
+    Math.cos(latitude1) * Math.cos(latitude2) * Math.sin(longitudeDelta / 2) ** 2;
+  return 2 * radius * Math.asin(Math.min(1, Math.sqrt(value)));
+}
+
+function basicRouteValidation(waypoints, parameters = {}) {
+  const issues = [];
+  const warnings = [
+    "临时禁飞区、建筑缓冲和地理围栏数据尚未接入，空间安全校验待正式执行",
+    "飞机性能、风场和返航余量模型尚未接入，性能校验待正式执行",
+  ];
+  if (waypoints.length < 2) issues.push("航线至少需要 2 个航点");
+  if (waypoints.length > 120) issues.push("航线不能超过 120 个航点");
+  const normalized = waypoints.map((item) => ({
+    longitude: Number(item.longitude),
+    latitude: Number(item.latitude),
+  }));
+  if (normalized.some((item) =>
+    !Number.isFinite(item.longitude) ||
+    !Number.isFinite(item.latitude) ||
+    item.latitude < -90 ||
+    item.latitude > 90 ||
+    item.longitude < -180 ||
+    item.longitude > 180
+  )) {
+    issues.push("存在缺失或超出范围的经纬度航点");
+  }
+  const altitude = Number(parameters.altitude);
+  const speed = Number(parameters.speed);
+  if (!Number.isFinite(altitude) || altitude < 10 || altitude > 120) {
+    issues.push("飞行高度须在 10–120 m 之间");
+  }
+  if (!Number.isFinite(speed) || speed < 1 || speed > 15) {
+    issues.push("巡航速度须在 1–15 m/s 之间");
+  }
+  let totalDistance = 0;
+  let duplicateSegment = false;
+  let overlongSegment = false;
+  for (let index = 1; index < normalized.length; index += 1) {
+    const previous = normalized[index - 1];
+    const current = normalized[index];
+    if (
+      Object.values(previous).some((value) => !Number.isFinite(value)) ||
+      Object.values(current).some((value) => !Number.isFinite(value))
+    ) {
+      continue;
+    }
+    const segment = distanceMeters(previous, current);
+    totalDistance += segment;
+    if (segment < 0.5) duplicateSegment = true;
+    if (segment > 5_000) overlongSegment = true;
+  }
+  if (duplicateSegment) issues.push("相邻航点不得重合或间距小于 0.5 m");
+  if (overlongSegment) issues.push("存在超过 5 km 的航段");
+  if (totalDistance > 30_000) issues.push("航线总航程超过 30 km");
+  return {
+    issues: [...new Set(issues)],
+    warnings,
+    metrics: {
+      waypointCount: waypoints.length,
+      totalDistanceMeters: Math.round(totalDistance),
+      altitudeMeters: Number.isFinite(altitude) ? altitude : null,
+      speedMetersPerSecond: Number.isFinite(speed) ? speed : null,
+    },
+  };
+}
+
 function handleFieldRoutes({
   method,
   url,
@@ -2244,24 +2356,15 @@ function handleFieldRoutes({
       throw new BusinessApiError(404, "航线不存在", "ROUTE_NOT_FOUND");
     }
     const waypoints = parseJson(row.waypoints_json, []);
-    const issues = [];
-    if (!waypoints.length) issues.push("航线没有航点");
-    const invalidCoordinate = waypoints.some(
-      (item) =>
-        !Number.isFinite(Number(item.longitude)) ||
-        !Number.isFinite(Number(item.latitude)) ||
-        Math.abs(Number(item.latitude)) > 90 ||
-        Math.abs(Number(item.longitude)) > 180,
-    );
-    if (invalidCoordinate) issues.push("存在无效经纬度航点");
+    const parameters = parseJson(row.parameters_json, {});
+    const basic = basicRouteValidation(waypoints, parameters);
     const validation = {
       level: "BASIC",
-      valid: issues.length === 0,
-      issues,
-      warnings: [
-        "地图底图和禁飞区数据尚未接入，尚未执行空间安全校验",
-        "飞机性能参数尚未接入，尚未执行电量与返航余量校验",
-      ],
+      valid: basic.issues.length === 0,
+      issues: basic.issues,
+      warnings: basic.warnings,
+      criteria: ROUTE_BASIC_CRITERIA,
+      metrics: basic.metrics,
       validatedAt: nowIso(),
     };
     db.prepare(`
@@ -2629,21 +2732,114 @@ function handleEvidenceListRoute({ method, url, response, success, currentUser }
   return true;
 }
 
-function csvCell(value) {
-  const text = String(value ?? "");
-  return `"${text.replaceAll('"', '""')}"`;
+function xmlEscape(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&apos;");
 }
 
-function sendCsv(response, fileName, rows) {
-  const csv = `\uFEFF${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}\r\n`;
+function exportDateKey(date = new Date()) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en", {
+      timeZone: "Asia/Shanghai",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    })
+      .formatToParts(date)
+      .filter(({ type }) => ["year", "month", "day"].includes(type))
+      .map(({ type, value }) => [type, value]),
+  );
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+function normalizeExportEventName(value, fallback) {
+  const requested = String(value || "")
+    .trim()
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-")
+    .replace(/\s+/g, " ")
+    .replace(/-+/g, "-")
+    .replace(/^[.\s-]+|[.\s-]+$/g, "")
+    .slice(0, 80);
+  return requested || fallback;
+}
+
+function sheetName(value) {
+  return String(value || "导出数据")
+    .replace(/[\\/:*?[\]]/g, "-")
+    .slice(0, 31) || "导出数据";
+}
+
+function spreadsheetXml(title, rows) {
+  const width = Math.max(1, ...rows.map((row) => row.length));
+  const [headers = [], ...bodyRows] = rows;
+  const cell = (value, styleId = "Body") => {
+    const number = typeof value === "number" && Number.isFinite(value);
+    return `<Cell ss:StyleID="${styleId}"><Data ss:Type="${number ? "Number" : "String"}">${xmlEscape(value)}</Data></Cell>`;
+  };
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:o="urn:schemas-microsoft-com:office:office"
+ xmlns:x="urn:schemas-microsoft-com:office:excel"
+ xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:html="http://www.w3.org/TR/REC-html40">
+ <DocumentProperties xmlns="urn:schemas-microsoft-com:office:office">
+  <Title>${xmlEscape(title)}</Title>
+  <Author>空巡城安</Author>
+ </DocumentProperties>
+ <Styles>
+  <Style ss:ID="Default" ss:Name="Normal">
+   <Alignment ss:Vertical="Center"/>
+   <Font ss:FontName="Microsoft YaHei" ss:Size="11" ss:Color="#1F2937"/>
+  </Style>
+  <Style ss:ID="Title">
+   <Alignment ss:Horizontal="Left" ss:Vertical="Center"/>
+   <Font ss:FontName="Microsoft YaHei" ss:Size="16" ss:Bold="1" ss:Color="#17345F"/>
+  </Style>
+  <Style ss:ID="Header">
+   <Alignment ss:Horizontal="Center" ss:Vertical="Center" ss:WrapText="1"/>
+   <Font ss:FontName="Microsoft YaHei" ss:Size="11" ss:Bold="1" ss:Color="#FFFFFF"/>
+   <Interior ss:Color="#2563EB" ss:Pattern="Solid"/>
+   <Borders>
+    <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#94A3B8"/>
+   </Borders>
+  </Style>
+  <Style ss:ID="Body">
+   <Alignment ss:Vertical="Top" ss:WrapText="1"/>
+   <Borders>
+    <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#E2E8F0"/>
+   </Borders>
+  </Style>
+ </Styles>
+ <Worksheet ss:Name="${xmlEscape(sheetName(title))}">
+  <Table ss:ExpandedColumnCount="${width}" ss:ExpandedRowCount="${bodyRows.length + 2}" x:FullColumns="1" x:FullRows="1">
+   <Column ss:Width="120"/>
+   <Row ss:Height="28"><Cell ss:StyleID="Title" ss:MergeAcross="${Math.max(0, width - 1)}"><Data ss:Type="String">${xmlEscape(title)}</Data></Cell></Row>
+   <Row ss:Height="24">${headers.map((value) => cell(value, "Header")).join("")}</Row>
+   ${bodyRows.map((row) => `<Row>${Array.from({ length: width }, (_, index) => cell(row[index] ?? "")).join("")}</Row>`).join("\n   ")}
+  </Table>
+  <WorksheetOptions xmlns="urn:schemas-microsoft-com:office:excel">
+   <FreezePanes/><FrozenNoSplit/><SplitHorizontal>2</SplitHorizontal><TopRowBottomPane>2</TopRowBottomPane>
+   <ProtectObjects>False</ProtectObjects><ProtectScenarios>False</ProtectScenarios>
+  </WorksheetOptions>
+ </Worksheet>
+</Workbook>`;
+}
+
+function sendExcel(response, fileName, title, rows) {
+  const workbook = spreadsheetXml(title, rows);
   response.writeHead(200, {
-    "Content-Type": "text/csv; charset=utf-8",
+    "Content-Type": "application/vnd.ms-excel; charset=utf-8",
     "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`,
-    "Content-Length": String(Buffer.byteLength(csv)),
+    "Content-Length": String(Buffer.byteLength(workbook)),
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
   });
-  response.end(csv);
+  response.end(workbook, "utf8");
 }
 
 function leaderDailyExportRows() {
@@ -2711,64 +2907,6 @@ function sortieExportRows() {
   ];
 }
 
-function normalizeExportFolder(value) {
-  const raw = String(value || "").trim().replaceAll("\\", "/");
-  if (!raw) return "";
-  if (raw.startsWith("/") || /^[A-Za-z]:/.test(raw)) {
-    throw new BusinessApiError(
-      400,
-      "保存位置必须填写相对于 data/exports 的子文件夹",
-      "INVALID_EXPORT_FOLDER",
-    );
-  }
-  const segments = raw.split("/").filter(Boolean);
-  if (segments.some((segment) => segment === ".." || segment === ".")) {
-    throw new BusinessApiError(400, "保存位置不能包含路径回退", "INVALID_EXPORT_FOLDER");
-  }
-  return segments.map((segment) => {
-    const safe = segment.replace(/[<>:"|?*\u0000-\u001f]/g, "").trim();
-    if (!safe) {
-      throw new BusinessApiError(400, "保存文件夹名称无效", "INVALID_EXPORT_FOLDER");
-    }
-    return safe;
-  });
-}
-
-function normalizeExportFileName(value, fallbackPrefix) {
-  const requested = String(value || "")
-    .trim()
-    .replace(/[\\/]/g, "")
-    .replace(/[<>:"|?*\u0000-\u001f]/g, "")
-    .slice(0, 120);
-  const datedFallback = `${fallbackPrefix}_${new Date().toISOString().slice(0, 10)}.csv`;
-  if (!requested) return datedFallback;
-  return requested.toLowerCase().endsWith(".csv") ? requested : `${requested}.csv`;
-}
-
-async function writeCsvExport(filePrefix, rows, options = {}) {
-  const folderSegments = normalizeExportFolder(options.folder);
-  const targetDirectory = resolve(EXPORT_DIRECTORY, ...folderSegments);
-  const normalizedExportRoot = resolve(EXPORT_DIRECTORY);
-  if (
-    targetDirectory !== normalizedExportRoot &&
-    !targetDirectory.startsWith(`${normalizedExportRoot}${sep}`)
-  ) {
-    throw new BusinessApiError(400, "导出路径超出允许目录", "INVALID_EXPORT_FOLDER");
-  }
-  await mkdir(targetDirectory, { recursive: true });
-  const fileName = normalizeExportFileName(options.fileName, filePrefix);
-  const targetPath = join(targetDirectory, fileName);
-  const csv = `\uFEFF${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}\r\n`;
-  await writeFile(targetPath, csv, "utf8");
-  return {
-    fileName,
-    path: targetPath,
-    folder: targetDirectory,
-    size: Buffer.byteLength(csv),
-    createdAt: nowIso(),
-  };
-}
-
 async function handleExportRoutes({
   method,
   url,
@@ -2781,54 +2919,26 @@ async function handleExportRoutes({
   if (method === "POST" && url.pathname === "/api/exports/leader-daily") {
     requireRoles(currentUser, ["leader"]);
     const body = await readJsonBody(request);
-    const exportFile = await writeCsvExport(
-      "空巡城安_治理日报",
-      leaderDailyExportRows(),
-      body,
-    );
-    writeAudit(request, currentUser, "export.leader_daily", "report", exportFile.fileName, {
-      path: exportFile.path,
+    const eventName = normalizeExportEventName(body.eventName, "治理日报");
+    const fileName = `${exportDateKey()}-${eventName}.xls`;
+    writeAudit(request, currentUser, "export.leader_daily", "report", fileName, {
+      eventName,
+      format: "SpreadsheetML",
     });
-    success(response, exportFile, 201);
+    sendExcel(response, fileName, eventName, leaderDailyExportRows());
     return true;
   }
 
   if (method === "POST" && url.pathname === "/api/exports/sorties") {
     requireRoles(currentUser, ["leader", "operations", "field"]);
     const body = await readJsonBody(request);
-    const exportFile = await writeCsvExport(
-      "空巡城安_执行记录",
-      sortieExportRows(),
-      body,
-    );
-    writeAudit(request, currentUser, "export.sorties", "report", exportFile.fileName, {
-      path: exportFile.path,
+    const eventName = normalizeExportEventName(body.eventName, "执行记录");
+    const fileName = `${exportDateKey()}-${eventName}.xls`;
+    writeAudit(request, currentUser, "export.sorties", "report", fileName, {
+      eventName,
+      format: "SpreadsheetML",
     });
-    success(response, exportFile, 201);
-    return true;
-  }
-
-  if (method !== "GET") return false;
-
-  if (url.pathname === "/api/exports/leader-daily.csv") {
-    requireRoles(currentUser, ["leader"]);
-    writeAudit(request, currentUser, "export.leader_daily_download", "report", null);
-    sendCsv(
-      response,
-      `空巡城安_治理日报_${new Date().toISOString().slice(0, 10)}.csv`,
-      leaderDailyExportRows(),
-    );
-    return true;
-  }
-
-  if (url.pathname === "/api/exports/sorties.csv") {
-    requireRoles(currentUser, ["leader", "operations", "field"]);
-    writeAudit(request, currentUser, "export.sorties_download", "report", null);
-    sendCsv(
-      response,
-      `空巡城安_执行记录_${new Date().toISOString().slice(0, 10)}.csv`,
-      sortieExportRows(),
-    );
+    sendExcel(response, fileName, eventName, sortieExportRows());
     return true;
   }
   return false;

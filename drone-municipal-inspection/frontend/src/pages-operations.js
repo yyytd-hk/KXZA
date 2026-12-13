@@ -31,6 +31,134 @@ const mapLayers = [
   },
 ];
 
+const reviewState = {
+  keyword: "",
+  priority: "",
+  status: "",
+  page: 1,
+  pageSize: 5,
+};
+
+const taskFilterState = {
+  keyword: "",
+  priority: "",
+  status: "",
+};
+
+const workOrderFilterState = {
+  keyword: "",
+  priority: "",
+  department: "",
+};
+
+function filteredWorkOrders() {
+  const keyword = workOrderFilterState.keyword.toLowerCase();
+  return WORK_ORDERS.filter((order) => {
+    const matchesKeyword =
+      !keyword ||
+      `${order.id} ${order.title} ${order.department} ${order.owner}`.toLowerCase().includes(keyword);
+    return (
+      matchesKeyword &&
+      (!workOrderFilterState.priority || order.priority === workOrderFilterState.priority) &&
+      (!workOrderFilterState.department || order.department === workOrderFilterState.department)
+    );
+  });
+}
+
+function workOrderKanbanMarkup() {
+  const columns = [
+    { key: "todo", label: "待接单" },
+    { key: "doing", label: "整改中" },
+    { key: "review", label: "待验收" },
+    { key: "closed", label: "已关闭" },
+  ];
+  const orders = filteredWorkOrders();
+  return columns
+    .map((column) => {
+      const items = orders.filter((order) => order.column === column.key);
+      return `
+        <section class="kanban-column">
+          <div class="kanban-head"><span>${column.label}</span><span class="kanban-count">${items.length}</span></div>
+          ${items.map((order) => `
+            <article class="kanban-card" data-action="view-workorder" data-id="${escapeHtml(order.id)}" tabindex="0" role="button" aria-label="查看工单 ${escapeHtml(order.id)}">
+              <div class="event-side-top">${priorityBadge(order.priority)}${slaText(order.deadline, order.deadlineTone, order.deadlineAt)}</div>
+              <h4>${escapeHtml(order.title)}</h4>
+              <p>${escapeHtml(order.id)} · ${escapeHtml(order.department)} · ${escapeHtml(order.owner)}</p>
+              <div class="card-handoff"><b>${escapeHtml(order.status)}</b><span>当前负责：${escapeHtml(workOrderHandoff(order).owner)}</span><span>下一步：${escapeHtml(workOrderHandoff(order).action)}</span></div>
+            </article>
+          `).join("") || '<div class="empty-state">暂无工单</div>'}
+        </section>
+      `;
+    })
+    .join("");
+}
+
+function filteredTasks() {
+  const keyword = taskFilterState.keyword.toLowerCase();
+  return TASKS.filter((task) => {
+    const matchesKeyword =
+      !keyword ||
+      `${task.id} ${task.title} ${task.region} ${task.owner}`.toLowerCase().includes(keyword);
+    return (
+      matchesKeyword &&
+      (!taskFilterState.priority || task.priority === taskFilterState.priority) &&
+      (!taskFilterState.status || task.status === taskFilterState.status)
+    );
+  });
+}
+
+function filteredTaskRows() {
+  const items = filteredTasks();
+  return items.length
+    ? taskRows(items)
+    : `<tr><td colspan="8"><div class="empty-state">没有符合当前条件的巡检任务。</div></td></tr>`;
+}
+
+function filteredReviewEvents() {
+  const keyword = reviewState.keyword.toLowerCase();
+  return EVENTS.filter((event) => {
+    const matchesKeyword =
+      !keyword ||
+      `${event.id} ${event.title} ${event.region}`.toLowerCase().includes(keyword);
+    const matchesPriority = !reviewState.priority || event.priority === reviewState.priority;
+    const matchesStatus = !reviewState.status || event.status === reviewState.status;
+    return matchesKeyword && matchesPriority && matchesStatus;
+  });
+}
+
+function reviewEventListMarkup() {
+  const items = filteredReviewEvents();
+  const pages = Math.max(1, Math.ceil(items.length / reviewState.pageSize));
+  reviewState.page = Math.min(reviewState.page, pages);
+  const start = (reviewState.page - 1) * reviewState.pageSize;
+  const visible = items.slice(start, start + reviewState.pageSize);
+  if (!visible.length) {
+    return '<div class="empty-state">没有符合当前条件的事件任务。</div>';
+  }
+  return `
+    <div class="review-event-list">
+      ${visible.map((event) => `
+        <button type="button" class="review-event-row" data-action="open-event" data-id="${escapeHtml(event.id)}">
+          <span>${priorityBadge(event.priority)}</span>
+          <span class="review-event-main">
+            <strong>${escapeHtml(event.title)}</strong>
+            <small>${escapeHtml(event.id)} · ${escapeHtml(event.region)}</small>
+          </span>
+          <span>${escapeHtml(event.time || "时间待确认")}</span>
+          <span>${statusPill(event.status, event.status.includes("验收") ? "green" : event.status.includes("复检") ? "blue" : "orange")}</span>
+        </button>
+      `).join("")}
+    </div>
+    <div class="pagination-bar">
+      <span>共 ${items.length} 项 · 第 ${reviewState.page}/${pages} 页</span>
+      <div>
+        <button class="secondary-btn" data-action="review-prev-page" ${reviewState.page <= 1 ? "disabled" : ""}>上一页</button>
+        <button class="secondary-btn" data-action="review-next-page" ${reviewState.page >= pages ? "disabled" : ""}>下一页</button>
+      </div>
+    </div>
+  `;
+}
+
 function mapLayerRows() {
   return mapLayers
     .map(
@@ -98,16 +226,16 @@ function opsDashboard() {
   return `
     ${pageHead(
       "待办工作台",
-      "安排巡检目标，确认发现的问题，推动责任部门整改并完成验收。",
+      "",
       `<button class="secondary-btn" data-route="ops-roi">配置巡检区域</button>
        <button class="primary-btn" data-action="create-task">创建巡检任务</button>`,
     )}
-    ${statCards(OPS_STATS)}
+    ${statCards(OPS_STATS, "open-ops-stat")}
     <div class="dashboard-grid ops-dashboard-grid">
       <section class="card">
         <div class="card-head">
           <div>
-            <div class="card-title">当前任务队列</div>
+            <div class="card-title">已派任务详情</div>
             <div class="card-extra">按风险等级与截止时间排序</div>
           </div>
           <button class="link-btn" data-route="ops-tasks">查看全部任务</button>
@@ -117,7 +245,7 @@ function opsDashboard() {
             ${TASKS.slice(0, 5)
               .map(
                 (task) => `
-                  <article class="risk-item">
+                  <article class="risk-item risk-item-action" data-action="open-dispatched-task" data-id="${escapeHtml(task.id)}" tabindex="0" role="button" aria-label="查看已派任务 ${escapeHtml(task.title)}">
                     ${priorityBadge(task.priority)}
                     <div class="risk-main">
                       <strong>${escapeHtml(task.title)}</strong>
@@ -212,11 +340,18 @@ function opsTasks() {
     </div>
     <div class="toolbar">
       <div class="toolbar-group">
-        <div class="search-box"><span>⌕</span><input aria-label="搜索任务" placeholder="搜索任务编号或名称" /></div>
-        <select class="filter-select"><option>全部等级</option><option>S0</option><option>S1</option><option>S2</option><option>S3</option></select>
-        <select class="filter-select"><option>全部状态</option><option>待飞手规划</option><option>待执行</option><option>完成</option></select>
+        <div class="search-box"><span>⌕</span><input data-task-keyword aria-label="搜索任务" placeholder="搜索任务编号、名称、区域或负责人" /></div>
+        <select class="filter-select" data-task-priority aria-label="筛选任务等级">
+          <option value="">全部等级</option><option>S0</option><option>S1</option><option>S2</option><option>S3</option>
+        </select>
+        <select class="filter-select" data-task-status aria-label="筛选任务状态">
+          <option value="">全部状态</option>
+          ${[...new Set(TASKS.map((task) => task.status))].map((value) => `<option>${escapeHtml(value)}</option>`).join("")}
+        </select>
+        <button class="primary-btn" data-action="search-tasks">搜索</button>
+        <button class="secondary-btn" data-action="reset-tasks">重置</button>
       </div>
-      <span class="card-extra">共 ${TASKS.length} 项任务</span>
+      <span class="card-extra" data-task-result-count>共 ${TASKS.length} 项任务</span>
     </div>
     <section class="card">
       <div class="card-head">
@@ -237,7 +372,7 @@ function opsTasks() {
               <th>操作</th>
             </tr>
           </thead>
-          <tbody>${taskRows(TASKS)}</tbody>
+          <tbody data-task-rows>${filteredTaskRows()}</tbody>
         </table>
       </div>
     </section>
@@ -247,8 +382,8 @@ function opsTasks() {
 function opsEvents() {
   return `
     ${pageHead(
-      "动态事件地图",
-      "查看事件点位、风险等级、来源与处置状态；地图只用于事件分布和 ROI 关联。",
+      "巡检地图与图层",
+      "查看事件点位、风险等级和巡检区域，并导入、预览、发布辅助地图图层。",
       `<div class="segmented"><button class="segment active">未闭环</button><button class="segment">今日</button><button class="segment">全部</button></div>`,
     )}
     <div class="event-layout">
@@ -356,65 +491,40 @@ function opsEvents() {
 }
 
 function opsReview() {
-  const selected = EVENTS[1];
   return `
     ${pageHead(
       "事件复核",
-      "原图、外部告警、检测框与时间线并排展示；人工确认后再派单。",
-      `<button class="secondary-btn" data-action="manual-review">转人工核查</button>
-       <button class="danger-btn" data-action="reject-event" data-id="${escapeHtml(selected.id)}">驳回误报</button>
-       <button class="primary-btn" data-action="confirm-event" data-id="${escapeHtml(selected.id)}">确认事件</button>`,
+      "先筛选并选择需要复核的事件，点击后再查看原图、告警、检测框与时间线。",
+      "",
     )}
-    <div class="review-layout">
-      <section class="card">
-        <div class="card-head">
-          <div class="card-title">${escapeHtml(selected.title)}</div>
-          ${priorityBadge(selected.priority, true)}
+    <section class="card event-review-list-card">
+      <div class="card-head">
+        <div>
+          <div class="card-title">待复核事件列表</div>
+          <div class="card-extra">点击事件任务后再进入详情；返回时保留筛选、分页与滚动位置</div>
         </div>
-        <div class="card-body">
-          <div class="evidence-preview">
-            <span class="evidence-badge">航拍原图 · 11:56:23</span>
-            <div class="detect-box"><span>排水口堵塞 · 88%</span></div>
-          </div>
-        </div>
-      </section>
-      <div class="stack">
-        <section class="card">
-          <div class="card-head"><div class="card-title">事件信息</div><span class="card-extra">${escapeHtml(selected.id)}</span></div>
-          <div class="card-body">
-            <div class="detail-list">
-              <div class="detail-row"><span>类别</span><b>${escapeHtml(selected.category)}</b></div>
-              <div class="detail-row"><span>来源</span><b>${escapeHtml(selected.source)}</b></div>
-              <div class="detail-row"><span>区域</span><b>${escapeHtml(selected.region)}</b></div>
-              <div class="detail-row"><span>置信度</span><b>${escapeHtml(selected.confidence)}</b></div>
-              <div class="detail-row"><span>坐标</span><b>${escapeHtml(selected.coordinates)}</b></div>
-              <div class="detail-row"><span>期限</span><b>${slaText("剩 1 小时 28 分", "warning")}</b></div>
-            </div>
-          </div>
-        </section>
-        <section class="card">
-          <div class="card-head"><div class="card-title">事件时间线</div></div>
-          <div class="card-body">
-            <div class="timeline">
-              <div class="timeline-item"><b>11:56:23 降雨告警触发</b>外部信号：暴雨黄色预警</div>
-              <div class="timeline-item"><b>11:58:10 系统生成事件</b>视觉识别置信度 88%</div>
-              <div class="timeline-item"><b>12:01:42 等待人工复核</b>剩余时限 1 小时 28 分</div>
-            </div>
-          </div>
-        </section>
       </div>
-    </div>
+      <div class="card-body">
+        <div class="review-toolbar">
+          <input data-review-keyword placeholder="搜索任务标题或编号" aria-label="搜索复核事件" />
+          <select data-review-priority aria-label="筛选风险等级">
+            <option value="">全部等级</option>
+            <option>S0</option><option>S1</option><option>S2</option><option>S3</option>
+          </select>
+          <select data-review-status aria-label="筛选事件状态">
+            <option value="">全部状态</option>
+            ${[...new Set(EVENTS.map((event) => event.status))].map((value) => `<option>${escapeHtml(value)}</option>`).join("")}
+          </select>
+          <button class="primary-btn" data-action="search-review-events">搜索</button>
+          <button class="secondary-btn" data-action="reset-review-events">重置</button>
+        </div>
+        <div id="review-event-list" aria-live="polite">${reviewEventListMarkup()}</div>
+      </div>
+    </section>
   `;
 }
 
 function opsWorkorders() {
-  const columns = [
-    { key: "todo", label: "待接单", status: "blue" },
-    { key: "doing", label: "整改中", status: "orange" },
-    { key: "review", label: "待验收", status: "purple" },
-    { key: "closed", label: "已关闭", status: "green" },
-  ];
-
   return `
     ${pageHead(
       "整改工单",
@@ -426,47 +536,29 @@ function opsWorkorders() {
     </div>
     <div class="toolbar">
       <div class="toolbar-group">
-        <select class="filter-select"><option>全部部门</option><option>城管</option><option>市政</option><option>排水</option><option>交通</option></select>
-        <select class="filter-select"><option>全部等级</option><option>S0</option><option>S1</option><option>S2</option><option>S3</option></select>
+        <div class="search-box"><span>⌕</span><input data-workorder-keyword aria-label="搜索整改工单" placeholder="搜索工单编号、名称、部门或负责人" /></div>
+        <select class="filter-select" data-workorder-department aria-label="筛选责任部门">
+          <option value="">全部部门</option>
+          ${[...new Set(WORK_ORDERS.map((order) => order.department))].map((value) => `<option>${escapeHtml(value)}</option>`).join("")}
+        </select>
+        <select class="filter-select" data-workorder-priority aria-label="筛选工单等级">
+          <option value="">全部等级</option><option>S0</option><option>S1</option><option>S2</option><option>S3</option>
+        </select>
       </div>
-      <span class="card-extra">S0 工单优先显示红色倒计时</span>
+      <div class="toolbar-group toolbar-actions-right">
+        <span class="card-extra" data-workorder-result-count>共 ${WORK_ORDERS.length} 项工单</span>
+        <button class="primary-btn" data-action="search-workorders">搜索</button>
+        <button class="secondary-btn" data-action="reset-workorders">重置</button>
+      </div>
     </div>
-    <div class="kanban">
-      ${columns
-        .map((column) => {
-          const items = WORK_ORDERS.filter((order) => order.column === column.key);
-          return `
-            <section class="kanban-column">
-              <div class="kanban-head">
-                <span>${column.label}</span>
-                <span class="kanban-count">${items.length}</span>
-              </div>
-              ${items
-                .map(
-                  (order) => `
-                    <article class="kanban-card" data-action="view-workorder" data-id="${escapeHtml(order.id)}" tabindex="0" role="button" aria-label="查看工单 ${escapeHtml(order.id)}">
-                      <div class="event-side-top">
-                        ${priorityBadge(order.priority)}
-                        ${slaText(order.deadline, order.deadlineTone, order.deadlineAt)}
-                      </div>
-                      <h4>${escapeHtml(order.title)}</h4>
-                      <p>${escapeHtml(order.id)} · ${escapeHtml(order.department)} · ${escapeHtml(order.owner)}</p>
-                      <div class="card-handoff"><b>${escapeHtml(order.status)}</b><span>当前负责：${escapeHtml(workOrderHandoff(order).owner)}</span><span>下一步：${escapeHtml(workOrderHandoff(order).action)}</span></div>
-                    </article>
-                  `,
-                )
-                .join("") || '<div class="empty-state">暂无工单</div>'}
-            </section>
-          `;
-        })
-        .join("")}
-    </div>
+    <div class="kanban" id="workorder-kanban">${workOrderKanbanMarkup()}</div>
   `;
 }
 
 function opsVerification() {
   const reviewOrders = WORK_ORDERS.filter((order) => order.column === "review");
   return `
+    <div class="verification-page">
     ${pageHead(
       "整改证据与验收",
       "责任部门使用 App 提交带定位和时间的现场证据，业务运营初验；只有 S0、重大事项、证据不足或争议事件才转管理确认、现场复核或无人机复检。",
@@ -484,6 +576,7 @@ function opsVerification() {
       </div>
     </section>
     <div id="verification-detail" class="verification-detail"></div>
+    </div>
   `;
 }
 
@@ -521,7 +614,7 @@ async function renderVerificationDetail(root, workOrderId, notify) {
         <div class="card-body">
           ${handoffMarkup(workOrderHandoff(order))}
           <div class="detail-list">
-            <div class="detail-row"><span>处置期限</span><b>${slaText(order.deadline, order.deadlineTone, order.deadlineAt)}</b></div>
+            <div class="detail-row detail-row-deadline"><span>处置期限</span><b>${slaText(order.deadline, order.deadlineTone, order.deadlineAt)}</b></div>
             <div class="detail-row"><span>整改说明</span><b>${escapeHtml(order.note || "尚未提交")}</b></div>
             <div class="detail-row"><span>提交时间</span><b>${escapeHtml(order.submittedAt ? new Date(order.submittedAt).toLocaleString("zh-CN", { hour12: false }) : "—")}</b></div>
           </div>
@@ -544,10 +637,10 @@ async function renderVerificationDetail(root, workOrderId, notify) {
             <span>请先审查原始图片与整改后图片，再确认是否整改到位。S0 工单通过后自动提交管理领导确认。</span>
           </div>
           <div class="verification-actions">
-            <button class="danger-btn" data-action="return-evidence" data-work-order-id="${escapeHtml(order.id)}">退回补拍</button>
-            <button class="secondary-btn" data-action="manual-onsite-review" data-work-order-id="${escapeHtml(order.id)}">转现场复核</button>
-            <button class="ghost-btn" data-action="request-uav-recheck" data-work-order-id="${escapeHtml(order.id)}">转无人机复检</button>
-            <button class="primary-btn" data-action="submit-management-verification" data-work-order-id="${escapeHtml(order.id)}">确认整改到位并通过验收</button>
+            <button class="verification-action-btn" data-action="return-evidence" data-work-order-id="${escapeHtml(order.id)}">退回补拍</button>
+            <button class="verification-action-btn" data-action="manual-onsite-review" data-work-order-id="${escapeHtml(order.id)}">转现场复核</button>
+            <button class="verification-action-btn" data-action="request-uav-recheck" data-work-order-id="${escapeHtml(order.id)}">转无人机复检</button>
+            <button class="verification-action-btn primary" data-action="submit-management-verification" data-work-order-id="${escapeHtml(order.id)}">确认整改到位并通过验收</button>
           </div>
         </div>
       </section>
@@ -573,6 +666,121 @@ export function renderOperationsPage(pageId) {
 }
 
 export function mountOperationsPage(pageId, { notify } = {}) {
+  if (pageId === "ops-workorders") {
+    const kanban = document.querySelector("#workorder-kanban");
+    const keyword = document.querySelector("[data-workorder-keyword]");
+    const department = document.querySelector("[data-workorder-department]");
+    const priority = document.querySelector("[data-workorder-priority]");
+    const count = document.querySelector("[data-workorder-result-count]");
+    if (!kanban || !keyword || !department || !priority || !count) return;
+    let timer = null;
+    const paint = () => {
+      workOrderFilterState.keyword = keyword.value.trim();
+      workOrderFilterState.department = department.value;
+      workOrderFilterState.priority = priority.value;
+      kanban.innerHTML = workOrderKanbanMarkup();
+      count.textContent = `共 ${filteredWorkOrders().length} 项工单`;
+    };
+    keyword.value = workOrderFilterState.keyword;
+    department.value = workOrderFilterState.department;
+    priority.value = workOrderFilterState.priority;
+    keyword.addEventListener("input", () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(paint, 250);
+    });
+    keyword.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") paint();
+    });
+    document.querySelector('[data-action="search-workorders"]')?.addEventListener("click", paint);
+    document.querySelector('[data-action="reset-workorders"]')?.addEventListener("click", () => {
+      keyword.value = "";
+      department.value = "";
+      priority.value = "";
+      paint();
+    });
+    return;
+  }
+  if (pageId === "ops-tasks") {
+    const rows = document.querySelector("[data-task-rows]");
+    const keyword = document.querySelector("[data-task-keyword]");
+    const priority = document.querySelector("[data-task-priority]");
+    const status = document.querySelector("[data-task-status]");
+    const count = document.querySelector("[data-task-result-count]");
+    if (!rows || !keyword || !priority || !status || !count) return;
+    let timer = null;
+    const paint = () => {
+      taskFilterState.keyword = keyword.value.trim();
+      taskFilterState.priority = priority.value;
+      taskFilterState.status = status.value;
+      rows.innerHTML = filteredTaskRows();
+      count.textContent = `共 ${filteredTasks().length} 项任务`;
+    };
+    keyword.value = taskFilterState.keyword;
+    priority.value = taskFilterState.priority;
+    status.value = taskFilterState.status;
+    keyword.addEventListener("input", () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(paint, 250);
+    });
+    keyword.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") paint();
+    });
+    document.querySelector('[data-action="search-tasks"]')?.addEventListener("click", paint);
+    document.querySelector('[data-action="reset-tasks"]')?.addEventListener("click", () => {
+      keyword.value = "";
+      priority.value = "";
+      status.value = "";
+      paint();
+    });
+    return;
+  }
+  if (pageId === "ops-review") {
+    const list = document.querySelector("#review-event-list");
+    const keyword = document.querySelector("[data-review-keyword]");
+    const priority = document.querySelector("[data-review-priority]");
+    const status = document.querySelector("[data-review-status]");
+    if (!list || !keyword || !priority || !status) return;
+    let timer = null;
+    const paint = () => {
+      list.innerHTML = reviewEventListMarkup();
+    };
+    keyword.value = reviewState.keyword;
+    priority.value = reviewState.priority;
+    status.value = reviewState.status;
+    const search = () => {
+      reviewState.keyword = keyword.value.trim();
+      reviewState.priority = priority.value;
+      reviewState.status = status.value;
+      reviewState.page = 1;
+      paint();
+    };
+    keyword.addEventListener("input", () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(search, 250);
+    });
+    keyword.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") search();
+    });
+    document.querySelector('[data-action="search-review-events"]')?.addEventListener("click", search);
+    document.querySelector('[data-action="reset-review-events"]')?.addEventListener("click", () => {
+      keyword.value = "";
+      priority.value = "";
+      status.value = "";
+      search();
+    });
+    list.addEventListener("click", (event) => {
+      const previous = event.target.closest('[data-action="review-prev-page"]');
+      const next = event.target.closest('[data-action="review-next-page"]');
+      if (previous) {
+        reviewState.page = Math.max(1, reviewState.page - 1);
+        paint();
+      } else if (next) {
+        reviewState.page += 1;
+        paint();
+      }
+    });
+    return;
+  }
   if (pageId !== "ops-verification") return;
   const select = document.querySelector("[data-verification-select]");
   const detail = document.querySelector("#verification-detail");

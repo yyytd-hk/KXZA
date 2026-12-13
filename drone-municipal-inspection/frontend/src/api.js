@@ -74,6 +74,43 @@ export async function request(path, options = {}) {
   return payload.data ?? null;
 }
 
+function responseFileName(response, fallback) {
+  const disposition = response.headers.get("Content-Disposition") || "";
+  const encoded = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+  if (!encoded) return fallback;
+  try {
+    return decodeURIComponent(encoded);
+  } catch {
+    return fallback;
+  }
+}
+
+async function requestDownload(path, options = {}, fallbackName = "导出.xls") {
+  const headers = new Headers(options.headers || {});
+  if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  headers.set("Accept", "application/vnd.ms-excel, application/json");
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    credentials: "include",
+    ...options,
+    headers,
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    throw new Error(payload.message || `导出失败：${response.status}`);
+  }
+  const contentType = response.headers.get("Content-Type") || "";
+  if (contentType.includes("application/json")) {
+    const payload = await response.json().catch(() => ({}));
+    throw new Error(payload.message || "导出失败：服务器未返回文件");
+  }
+  return {
+    blob: await response.blob(),
+    fileName: responseFileName(response, fallbackName),
+  };
+}
+
 export const api = {
   mode: USE_DOMAIN_MOCK ? "auth-http-domain-mock" : "http",
 
@@ -401,17 +438,17 @@ export const api = {
   },
 
   async exportLeaderDaily(options = {}) {
-    return request(API_ENDPOINTS.exportLeaderDaily, {
+    return requestDownload(API_ENDPOINTS.exportLeaderDaily, {
       method: "POST",
       body: JSON.stringify(options),
-    });
+    }, "治理日报.xls");
   },
 
   async exportSorties(options = {}) {
-    return request(API_ENDPOINTS.exportSorties, {
+    return requestDownload(API_ENDPOINTS.exportSorties, {
       method: "POST",
       body: JSON.stringify(options),
-    });
+    }, "执行记录.xls");
   },
 
   getPriorityMeta(code) {

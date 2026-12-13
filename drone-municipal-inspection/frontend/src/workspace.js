@@ -11,7 +11,12 @@ export function activeNavigation(meta, pageId) {
 export function workspaceMarkup(meta, pageId) {
   const active = activeNavigation(meta, pageId);
   return active?.children
-    ? `<nav class="workspace-subnav" aria-label="${active.label}子栏目">${active.children.map((item) => `<button type="button" data-route="${item.id}" class="${item.id === pageId ? "active" : ""}" ${item.id === pageId ? 'aria-current="page"' : ""}>${item.label}</button>`).join("")}</nav>`
+    ? `<label class="workspace-module-picker" for="workspace-module-${escapeHtml(active.id)}">
+        <span>${escapeHtml(active.label)}</span>
+        <select id="workspace-module-${escapeHtml(active.id)}" data-module-route aria-label="${escapeHtml(active.label)}二级模块">
+          ${active.children.map((item) => `<option value="${escapeHtml(item.id)}" ${item.id === pageId ? "selected" : ""}>${escapeHtml(item.label)}</option>`).join("")}
+        </select>
+      </label>`
     : "";
 }
 

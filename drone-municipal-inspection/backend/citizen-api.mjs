@@ -2,11 +2,12 @@ import { randomUUID } from "node:crypto";
 import { db } from "./database.mjs";
 import { DEPARTMENT_OPTIONS, PRIORITY_META } from "../frontend/src/data.js";
 import { CITIZEN_CATEGORIES, REPORT_STATUS } from "../frontend/src/citizen-shared.js";
-import { nextWorkOrderId } from "./work-order-id.mjs";
+import { nextDatedId, nextWorkOrderId } from "./work-order-id.mjs";
 
 const PHOTO_LIMIT = 6;
 const FILE_SIZE = 3 * 1024 * 1024;
 const BODY_LIMIT = PHOTO_LIMIT * FILE_SIZE + 65536;
+const DEFAULT_PUBLIC_FEEDBACK = "感谢反馈，感谢您对市政巡检运营组的工作支持。";
 const now = () => new Date().toISOString();
 
 export class CitizenError extends Error {
@@ -63,6 +64,7 @@ function summary(row) {
   return {
     id: row.id, category: row.category, description: row.description,
     location: row.location, status: row.status, createdAt: row.created_at, updatedAt: row.updated_at,
+    assignedDepartment: row.assigned_department || null,
   };
 }
 
@@ -148,7 +150,7 @@ function createReport(user, { form, photos, requestKey }) {
   if (!photos.length) throw new CitizenError(400, "请至少上传一张现场照片");
   const description = text(form.get("description"), "问题描述", 1000);
   const location = text(form.get("location"), "位置", 200);
-  const id = `CR-${randomUUID().toUpperCase()}`;
+  const id = nextDatedId(db, "CR", "citizen_reports");
   const timestamp = now();
   db.prepare(`
     INSERT INTO citizen_reports (id, user_id, request_key, category, description, location, status, created_at, updated_at)
@@ -178,11 +180,10 @@ function supplementReport(report, { form, photos, requestKey }) {
 }
 
 const transitions = {
-  accept: { from: ["pending"], status: "processing", fallback: "业务运营已受理，正在处理。" },
+  accept: { from: ["pending"], status: "processing" },
   supplement: { from: ["pending", "processing"], status: "supplement" },
   reject: { from: ["pending", "processing"], status: "rejected" },
   duplicate: { from: ["pending", "processing"], status: "duplicate" },
-  complete: { from: ["processing"], status: "completed" },
 };
 
 function reviewReport(report, body) {
@@ -198,13 +199,16 @@ function reviewReport(report, body) {
     let orderId;
     if (action === "link") {
       orderId = text(body.workOrderId, "工单编号", 120);
-      const order = db.prepare("SELECT board_column FROM work_orders WHERE id = ?").get(orderId);
+      const order = db
+        .prepare("SELECT board_column, department FROM work_orders WHERE id = ?")
+        .get(orderId);
       if (!order || order.board_column === "closed") throw new CitizenError(400, "请选择未关闭的整改工单");
       if (db.prepare("SELECT 1 FROM citizen_reports WHERE work_order_id = ?").get(orderId)) {
         throw new CitizenError(409, "工单已关联其他群众上报");
       }
+      body.department = order.department;
     } else {
-      const department = body.department;
+      const department = body.department || report.assigned_department;
       if (!DEPARTMENT_OPTIONS.slice(3).includes(department) || !Object.hasOwn(PRIORITY_META, body.priority)) {
         throw new CitizenError(400, "请选择有效的责任部门和优先级");
       }
@@ -220,8 +224,12 @@ function reviewReport(report, body) {
         VALUES (?, 'field', ?, 'work_order_created', '收到新的整改工单', ?, 'work_order', ?, ?)
       `).run(randomUUID(), department, title, orderId, timestamp);
     }
-    db.prepare("UPDATE citizen_reports SET work_order_id = ?, updated_at = ? WHERE id = ?").run(orderId, timestamp, report.id);
-    const message = "已交由责任部门进行现场处理。";
+    db.prepare(`
+      UPDATE citizen_reports
+      SET work_order_id = ?, assigned_department = COALESCE(?, assigned_department), updated_at = ?
+      WHERE id = ?
+    `).run(orderId, body.department || report.assigned_department, timestamp, report.id);
+    const message = `已分派至${body.department || report.assigned_department}进行现场处理。`;
     addHistory(report.id, "processing", message, timestamp);
     notify({ userId: report.user_id, reportId: report.id, title: "群众上报处理进度", message, timestamp });
     return;
@@ -231,14 +239,18 @@ function reviewReport(report, body) {
   if (!transition.from.includes(report.status) || (report.work_order_id && action !== "accept")) {
     throw new CitizenError(409, "上报状态已变化，或正在等待关联工单验收");
   }
-  const message = text(body.message, "公开反馈", 1000, !transition.fallback) || transition.fallback;
-  db.prepare("UPDATE citizen_reports SET status = ?, updated_at = ? WHERE id = ?")
-    .run(transition.status, timestamp, report.id);
-  addHistory(report.id, transition.status, message, timestamp);
-  if (transition.status === "completed") {
-    const award = db.prepare("SELECT report_reward FROM citizen_settings WHERE id = 1").get().report_reward;
-    if (award > 0) addPoints(report.user_id, award, "report", report.id, timestamp);
+  const message = text(body.message, "公开反馈", 1000, false) || DEFAULT_PUBLIC_FEEDBACK;
+  let assignedDepartment = report.assigned_department || null;
+  if (action === "accept") {
+    assignedDepartment = text(body.department, "责任部门", 80);
+    if (!DEPARTMENT_OPTIONS.slice(3).includes(assignedDepartment)) {
+      throw new CitizenError(400, "请选择有效的责任部门");
+    }
   }
+  db.prepare(`
+    UPDATE citizen_reports SET status = ?, assigned_department = ?, updated_at = ? WHERE id = ?
+  `).run(transition.status, assignedDepartment, timestamp, report.id);
+  addHistory(report.id, transition.status, message, timestamp);
   notify({ userId: report.user_id, reportId: report.id, title: `群众上报：${REPORT_STATUS[transition.status]}`, message, timestamp });
 }
 

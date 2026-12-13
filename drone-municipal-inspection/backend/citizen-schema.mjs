@@ -71,14 +71,15 @@ export function migrateCitizen(db) {
     );
     INSERT OR IGNORE INTO citizen_settings VALUES (1, 10);
 
-    -- Runs in the same SQLite statement as verification or final S0 approval.
-    -- Only publish a standard result: existing review comments may contain internal information.
-    CREATE TRIGGER IF NOT EXISTS citizen_work_order_verified
+    DROP TRIGGER IF EXISTS citizen_work_order_verified;
+    CREATE TRIGGER citizen_work_order_verified
     AFTER UPDATE OF board_column ON work_orders
     WHEN NEW.board_column = 'closed' AND OLD.board_column <> 'closed' AND NEW.review_decision = 'PASS'
     BEGIN
       INSERT INTO citizen_report_history (report_id, status, message, created_at)
-        SELECT id, 'completed', '关联整改工单已完成验收，问题已办结。', NEW.updated_at
+        SELECT id, 'completed',
+               COALESCE(NULLIF(NEW.review_comment, ''), '感谢反馈，感谢您对市政巡检运营组的工作支持。'),
+               NEW.updated_at
         FROM citizen_reports WHERE work_order_id = NEW.id AND status = 'processing';
       INSERT INTO citizen_points (user_id, delta, kind, reference, created_at)
         SELECT user_id, report_reward, 'report', citizen_reports.id, NEW.updated_at
@@ -86,10 +87,16 @@ export function migrateCitizen(db) {
         WHERE work_order_id = NEW.id AND status = 'processing' AND report_reward > 0;
       INSERT INTO notifications (id, audience_user_id, type, title, message, resource_type, resource_id, created_at)
         SELECT lower(hex(randomblob(16))), user_id, 'citizen_report', '群众上报已办结',
-               '关联整改工单已完成验收，问题已办结。', 'citizen_report', id, NEW.updated_at
+               COALESCE(NULLIF(NEW.review_comment, ''), '感谢反馈，感谢您对市政巡检运营组的工作支持。'),
+               'citizen_report', id, NEW.updated_at
         FROM citizen_reports WHERE work_order_id = NEW.id AND status = 'processing';
       UPDATE citizen_reports SET status = 'completed', updated_at = NEW.updated_at
         WHERE work_order_id = NEW.id AND status = 'processing';
     END;
   `);
+
+  const reportColumns = db.prepare("PRAGMA table_info(citizen_reports)").all();
+  if (!reportColumns.some((column) => column.name === "assigned_department")) {
+    db.exec("ALTER TABLE citizen_reports ADD COLUMN assigned_department TEXT");
+  }
 }

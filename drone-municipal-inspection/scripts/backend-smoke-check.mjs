@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -74,6 +73,29 @@ async function request(path, options = {}) {
     throw error;
   }
   return payload.data;
+}
+
+async function downloadRequest(path, options = {}) {
+  const headers = new Headers(options.headers || {});
+  if (cookie) headers.set("Cookie", cookie);
+  if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  const response = await fetch(`${baseUrl}${path}`, { ...options, headers });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    const error = new Error(payload.message || `HTTP ${response.status}`);
+    error.status = response.status;
+    error.code = payload.code;
+    throw error;
+  }
+  const disposition = response.headers.get("Content-Disposition") || "";
+  const encodedName = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+  return {
+    buffer: Buffer.from(await response.arrayBuffer()),
+    contentType: response.headers.get("Content-Type") || "",
+    fileName: encodedName ? decodeURIComponent(encodedName) : "",
+  };
 }
 
 function decodeCaptcha(imageDataUri) {
@@ -169,6 +191,8 @@ async function checkCitizenFlow() {
   await rejectStatus(submit("invalid-photo-key", new Blob(["fake"], { type: "image/png" })), 400);
   const initial = await submit("first-report-key-1");
   const second = await submit("second-report-key-2");
+  assert.match(initial.id, /^CR-\d{8}-\d{3,}$/);
+  assert.match(second.id, /^CR-\d{8}-\d{3,}$/);
   assert.equal((await submit("first-report-key-1")).id, initial.id);
   const firstPath = base + "/reports/" + initial.id;
   const secondPath = base + "/reports/" + second.id;
@@ -203,10 +227,17 @@ async function checkCitizenFlow() {
   await rejectStatus(redeem("insufficient-points-key"), 409, /积分余额不足/);
 
   cookie = operatorCookie;
-  await post(firstPath + "/review", { action: "accept" });
-  await post(firstPath + "/review", { action: "complete", message: "设施已修复" });
-  await rejectStatus(post(firstPath + "/review", { action: "complete", message: "重复办结" }), 409);
-  await post(secondPath + "/review", { action: "accept" });
+  await rejectStatus(post(firstPath + "/review", { action: "accept" }), 400, /责任部门/);
+  await post(firstPath + "/review", { action: "accept", department: "市政设施部门" });
+  const acceptedFirst = await request(firstPath);
+  assert.equal(acceptedFirst.assignedDepartment, "市政设施部门");
+  assert.equal(
+    acceptedFirst.history.at(-1).message,
+    "感谢反馈，感谢您对市政巡检运营组的工作支持。",
+  );
+  await rejectStatus(post(firstPath + "/review", { action: "complete", message: "不应允许直接办结" }), 400);
+  await post(secondPath + "/review", { action: "accept", department: "排水防涝部门" });
+  assert.equal((await request(secondPath)).assignedDepartment, "排水防涝部门");
   const linked = await post(secondPath + "/review", {
     action: "createWorkOrder", department: "市政设施部门", priority: "S1", title: "群众上报测试整改",
   });
@@ -233,23 +264,33 @@ async function checkCitizenFlow() {
   const file = await request("/api/files/evidence", { method: "POST", body: evidence });
   await post(workPath + "/rectification", { note: "整改完成", evidenceFileIds: [file.fileId], captureSource: "APP_CAMERA" });
   cookie = operatorCookie;
-  await post(workPath + "/verify-evidence", { decision: "PASS", comment: "内部验收文字" });
+  await post(workPath + "/verify-evidence", { decision: "PASS", comment: "整改完成，感谢您的反馈" });
 
   cookie = firstCookie;
   const finished = await request(firstPath);
-  assert.equal(finished.status, "completed");
-  assert.ok(finished.history.some((item) => item.message === "设施已修复"));
+  assert.equal(finished.status, "processing");
   assert.equal(finished.internalNote, undefined);
   const synced = await request(secondPath);
   assert.equal(synced.status, "completed");
-  assert.match(synced.history.at(-1).message, /验收/);
-  assert.ok(!JSON.stringify(synced).includes("内部验收文字"));
+  assert.equal(synced.history.at(-1).message, "整改完成，感谢您的反馈");
+  const completionNotifications = (await request("/api/notifications"))
+    .filter((item) => item.resourceId === second.id && item.title === "群众上报已办结");
+  assert.equal(completionNotifications.length, 1);
+  cookie = operatorCookie;
+  await rejectStatus(post(workPath + "/verify-evidence", { decision: "PASS", comment: "重复验收" }), 409);
+  cookie = firstCookie;
+  assert.equal(
+    (await request("/api/notifications"))
+      .filter((item) => item.resourceId === second.id && item.title === "群众上报已办结")
+      .length,
+    1,
+  );
   const wallet = await request(base + "/wallet");
-  assert.equal(wallet.balance, 24);
-  assert.equal(wallet.entries.filter((entry) => entry.kind === "report").length, 2);
+  assert.equal(wallet.balance, 12);
+  assert.equal(wallet.entries.filter((entry) => entry.kind === "report").length, 1);
   const [order, retry] = await Promise.all([redeem("same-redemption-key-1"), redeem("same-redemption-key-1")]);
   assert.equal(order.id, retry.id);
-  assert.equal((await request(base + "/wallet")).balance, 16);
+  assert.equal((await request(base + "/wallet")).balance, 4);
   await rejectStatus(redeem("out-of-stock-key-01"), 409, /库存不足/);
   await rejectStatus(post(base + "/redemptions/" + order.id, { action: "cancel" }, "PATCH"), 403);
   cookie = secondCookie;
@@ -259,7 +300,7 @@ async function checkCitizenFlow() {
   await post(base + "/redemptions/" + order.id, { action: "cancel" }, "PATCH");
   await rejectStatus(post(base + "/redemptions/" + order.id, { action: "cancel" }, "PATCH"), 409);
   cookie = firstCookie;
-  assert.equal((await request(base + "/wallet")).balance, 24);
+  assert.equal((await request(base + "/wallet")).balance, 12);
   const next = await redeem("successful-redemption-02");
   cookie = operatorCookie;
   await post(base + "/redemptions/" + next.id, { action: "collect" }, "PATCH");
@@ -330,17 +371,14 @@ try {
   const leaderDashboard = await request("/api/leader/dashboard");
   assert.ok(leaderDashboard.stats.length === 4);
   assert.ok(leaderDashboard.risks.length >= 5);
-  const leaderExport = await request("/api/exports/leader-daily", {
+  const leaderExport = await downloadRequest("/api/exports/leader-daily", {
     method: "POST",
-    body: JSON.stringify({
-      folder: "自定义/日报",
-      fileName: "我的治理日报.csv",
-    }),
+    body: JSON.stringify({ eventName: "暴雨排水专项" }),
   });
-  assert.equal(leaderExport.fileName, "我的治理日报.csv");
-  assert.ok(leaderExport.path.startsWith(dataDirectory));
-  assert.match(leaderExport.path, /自定义[\\/]日报/);
-  assert.equal(existsSync(leaderExport.path), true);
+  assert.match(leaderExport.fileName, /^\d{4}-\d{2}-\d{2}-暴雨排水专项\.xls$/);
+  assert.match(leaderExport.contentType, /application\/vnd\.ms-excel/);
+  assert.ok(leaderExport.buffer.length > 500);
+  assert.match(leaderExport.buffer.toString("utf8"), /<Workbook[\s\S]*Microsoft YaHei/);
   const auditLogs = await request("/api/audit-logs?limit=20");
   assert.ok(Array.isArray(auditLogs));
 
@@ -390,6 +428,7 @@ try {
     }),
   });
   assert.equal(task.title, "后端联调测试任务");
+  assert.match(task.id, /^TASK-\d{8}-\d{3,}$/);
   assert.equal(task.deadlineAt, "2030-12-12T18:00:00+08:00");
   assert.deepEqual(task.roiIds, [createdRoi.id]);
   const taskDetail = await request(`/api/tasks/${encodeURIComponent(task.id)}`);
@@ -518,17 +557,12 @@ try {
     false,
     "Pilot should not receive department rectification notifications.",
   );
-  const sortieExport = await request("/api/exports/sorties", {
+  const sortieExport = await downloadRequest("/api/exports/sorties", {
     method: "POST",
-    body: JSON.stringify({
-      folder: "自定义/记录",
-      fileName: "我的执行记录.csv",
-    }),
+    body: JSON.stringify({ eventName: "学苑片区巡检" }),
   });
-  assert.equal(sortieExport.fileName, "我的执行记录.csv");
-  assert.ok(sortieExport.path.startsWith(dataDirectory));
-  assert.match(sortieExport.path, /自定义[\\/]记录/);
-  assert.equal(existsSync(sortieExport.path), true);
+  assert.match(sortieExport.fileName, /^\d{4}-\d{2}-\d{2}-学苑片区巡检\.xls$/);
+  assert.match(sortieExport.buffer.toString("utf8"), /架次编号/);
 
   const route = await request("/api/route-plans", {
     method: "POST",

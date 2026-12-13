@@ -30,6 +30,7 @@ import {
   clearRoutePoints,
   getRouteDraft,
   mountFieldPage,
+  renderRouteValidation,
   renderFieldPage,
 } from "./pages-field.js";
 import {
@@ -925,6 +926,18 @@ function formatDateTime(value) {
   return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString("zh-CN");
 }
 
+function formatWarningTime(event) {
+  const parsed = new Date(event?.time);
+  if (!Number.isNaN(parsed.getTime())) {
+    return parsed.toLocaleString("zh-CN", { hour12: false });
+  }
+  const source = new Date(event?.createdAt || "2026-12-12T00:00:00+08:00");
+  const date = `${source.getFullYear()}.${String(source.getMonth() + 1).padStart(2, "0")}.${String(source.getDate()).padStart(2, "0")}`;
+  return /^\d{2}:\d{2}$/.test(event?.time || "")
+    ? `${date} ${event.time}`
+    : "时间待确认";
+}
+
 function dateInputValue(date) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -1149,7 +1162,7 @@ async function openWorkOrderDetailModal(workOrderId) {
         </div>
         ${handoffMarkup(workOrderHandoff(workOrder))}
         <div class="detail-list">
-          <div class="detail-row"><span>处置期限</span><b>${slaText(workOrder.deadline, workOrder.deadlineTone, workOrder.deadlineAt)}</b></div>
+          <div class="detail-row detail-row-deadline"><span>处置期限</span><b>${slaText(workOrder.deadline, workOrder.deadlineTone, workOrder.deadlineAt)}</b></div>
           <div class="detail-row"><span>整改说明</span><b>${escapeHtml(workOrder.note || "尚未提交")}</b></div>
           <div class="detail-row"><span>验收决定</span><b>${escapeHtml(workOrder.reviewDecision || "待验收")}</b></div>
           <div class="detail-row"><span>验收意见</span><b>${escapeHtml(workOrder.reviewComment || "—")}</b></div>
@@ -1208,11 +1221,12 @@ async function openNotificationsModal() {
                 .map(
                   (item) => `
                     <article class="notification-item ${item.status === "unread" ? "unread" : ""}" data-notification-id="${escapeHtml(item.id)}">
-                      <div>
+                      <div class="notification-copy">
                         <strong>${escapeHtml(item.title)}</strong>
                         <p>${escapeHtml(item.message)}</p>
                         <span>${escapeHtml(formatDateTime(item.createdAt))}</span>
                       </div>
+                      <div class="notification-actions">
                       ${
                         item.resourceType === "citizen_report"
                           ? `<button class="link-btn" data-action="open-citizen-report" data-report="${escapeHtml(item.resourceId)}" data-id="${escapeHtml(item.id)}">查看上报</button>`
@@ -1223,6 +1237,7 @@ async function openNotificationsModal() {
                           ? `<button class="link-btn" data-action="read-notification" data-id="${escapeHtml(item.id)}">标为已读</button>`
                           : statusPill("已读", "green")
                       }
+                      </div>
                     </article>
                   `,
                 )
@@ -1299,16 +1314,40 @@ function exportDateLabel() {
   return `${year}-${month}-${day}`;
 }
 
+function normalizeExportEventName(value, fallback) {
+  return String(value || "")
+    .trim()
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-")
+    .replace(/\s+/g, " ")
+    .replace(/-+/g, "-")
+    .replace(/^[.\s-]+|[.\s-]+$/g, "")
+    .slice(0, 80) || fallback;
+}
+
+function startBrowserDownload(blob, fileName) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  link.rel = "noopener";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
+function setExportError(root, message = "") {
+  const line = root.querySelector("#export-error");
+  if (!line) return;
+  line.hidden = !message;
+  line.textContent = message;
+}
+
 function openExportModal(kind) {
   const isLeaderReport = kind === "leader-daily";
   const title = isLeaderReport ? "导出治理日报" : "导出执行记录";
-  const defaultFolder = isLeaderReport ? "治理日报" : "执行记录";
-  const defaultFileName = `${
-    isLeaderReport ? "空巡城安_治理日报" : "空巡城安_执行记录"
-  }_${exportDateLabel()}.csv`;
-  const exportRoot =
-    backendHealth?.exportDirectory ||
-    "D:\\Users\\yyytd\\Desktop\\自己的文件\\27比赛\\源码\\drone-municipal-inspection\\data\\exports";
+  const defaultEventName = isLeaderReport ? "治理日报" : "执行记录";
+  const defaultFileName = `${exportDateLabel()}-${defaultEventName}.xls`;
 
   openModal(
     `
@@ -1320,39 +1359,83 @@ function openExportModal(kind) {
         <div class="modal-body">
           <div class="form-grid">
             <div class="page-note">
-              固定保存根目录：<strong>${escapeHtml(exportRoot)}</strong><br />
-              如需其他位置，可在固定根目录下填写多级子文件夹，不能跳出源码目录。
+              文件将以 Excel 工作簿格式生成。点击保存后会打开系统文件保存窗口，可自行选择任意本地位置。
+              若当前浏览器不支持系统保存窗口，将使用浏览器下载并由浏览器询问或按默认下载目录保存。
             </div>
-            <label>保存子文件夹
-              <input name="folder" value="${escapeHtml(defaultFolder)}" placeholder="例如：治理日报 / 2026-12" required />
+            <label>事件名称
+              <input name="eventName" value="${escapeHtml(defaultEventName)}" maxlength="80" placeholder="例如：暴雨排水口复核" required />
             </label>
-            <label>文件名
-              <input name="fileName" value="${escapeHtml(defaultFileName)}" placeholder="自定义文件名.csv" required />
-            </label>
-            <div class="form-help">系统会自动补充 <code>.csv</code> 后缀；文件名不能包含路径分隔符。</div>
+            <div class="export-file-preview">将保存为 <strong id="export-file-name">${escapeHtml(defaultFileName)}</strong></div>
+            <div class="form-help">字体：微软雅黑；标题 16 磅加粗，表头 11 磅加粗，正文 11 磅。</div>
+            <p class="form-error" id="export-error" role="alert" hidden></p>
           </div>
         </div>
         <div class="modal-foot">
           <button class="ghost-btn" type="button" data-modal-close>取消</button>
-          <button class="primary-btn" type="submit">保存到此位置</button>
+          <button class="primary-btn" type="submit">选择位置并保存</button>
         </div>
       </form>
     `,
     {
       width: "680px",
       onMount(root, close) {
+        const form = root.querySelector("#export-form");
+        const eventInput = form.elements.eventName;
+        const preview = form.querySelector("#export-file-name");
+        const syncPreview = () => {
+          const eventName = normalizeExportEventName(eventInput.value, defaultEventName);
+          preview.textContent = `${exportDateLabel()}-${eventName}.xls`;
+        };
+        eventInput.addEventListener("input", syncPreview);
         root.querySelector("#export-form").addEventListener("submit", async (event) => {
           event.preventDefault();
-          const form = event.currentTarget;
-          const options = {
-            folder: form.elements.folder.value.trim(),
-            fileName: form.elements.fileName.value.trim(),
-          };
-          const exportFile = isLeaderReport
-            ? await api.exportLeaderDaily(options)
-            : await api.exportSorties(options);
-          close();
-          toast(`CSV 已保存：${exportFile.path}`, "success");
+          const submitButton = form.querySelector('[type="submit"]');
+          const eventName = normalizeExportEventName(eventInput.value, defaultEventName);
+          eventInput.value = eventName;
+          syncPreview();
+          setExportError(root);
+          let fileHandle = null;
+          if (typeof window.showSaveFilePicker === "function") {
+            try {
+              fileHandle = await window.showSaveFilePicker({
+                suggestedName: `${exportDateLabel()}-${eventName}.xls`,
+                types: [{
+                  description: "Excel 工作簿",
+                  accept: { "application/vnd.ms-excel": [".xls"] },
+                }],
+              });
+            } catch (error) {
+              if (error?.name === "AbortError") {
+                toast("已取消导出，未生成文件", "info");
+                return;
+              }
+              setExportError(root, `无法打开保存窗口：${error.message}`);
+              return;
+            }
+          }
+          submitButton.disabled = true;
+          submitButton.textContent = "正在生成 Excel…";
+          try {
+            const exported = isLeaderReport
+              ? await api.exportLeaderDaily({ eventName })
+              : await api.exportSorties({ eventName });
+            if (fileHandle) {
+              const writable = await fileHandle.createWritable();
+              await writable.write(exported.blob);
+              await writable.close();
+              close();
+              toast(`Excel 已保存：${fileHandle.name || exported.fileName}`, "success");
+            } else {
+              startBrowserDownload(exported.blob, exported.fileName);
+              close();
+              toast(`Excel 下载已开始：${exported.fileName}`, "success");
+            }
+          } catch (error) {
+            setExportError(root, `导出失败：${error.message}`);
+          } finally {
+            submitButton.disabled = false;
+            submitButton.textContent = "选择位置并保存";
+          }
         });
       },
     },
@@ -1629,6 +1712,123 @@ function openRoiCreateModal() {
         });
       },
     },
+  );
+}
+
+function openOpsStatModal(index) {
+  const stat = OPS_STATS[index];
+  if (!stat) return;
+  const configs = [
+    {
+      title: "待规划巡检任务",
+      items: TASKS.filter((task) =>
+        ["待下发", "待审批", "待飞手规划"].includes(task.status),
+      ),
+      empty: "暂无待规划巡检任务。",
+      render: (task) => `<article class="ops-stat-detail-row">
+        <div>${priorityBadge(task.priority)}<strong>${escapeHtml(task.title)}</strong><span>${escapeHtml(task.id)} · ${escapeHtml(task.region)} · ${task.rois} 个 ROI</span></div>
+        <div>${slaText(task.deadline, task.deadlineTone, task.deadlineAt)}<span>${escapeHtml(task.owner)}</span></div>
+      </article>`,
+    },
+    {
+      title: "待复核事件",
+      items: EVENTS.filter((event) => event.status.includes("复核") || event.status.includes("复检")),
+      empty: "暂无待复核事件。",
+      render: (event) => `<article class="ops-stat-detail-row">
+        <div>${priorityBadge(event.priority)}<strong>${escapeHtml(event.title)}</strong><span>${escapeHtml(event.id)} · ${escapeHtml(event.region)}</span></div>
+        <div>${statusPill(event.status, "orange")}<span>${escapeHtml(event.source)}</span></div>
+      </article>`,
+    },
+    {
+      title: "待派单问题",
+      items: EVENTS.filter((event) => ["待部门整改", "待派单", "待复核确认"].includes(event.status)),
+      empty: "暂无待派单问题。",
+      render: (event) => `<article class="ops-stat-detail-row">
+        <div>${priorityBadge(event.priority)}<strong>${escapeHtml(event.title)}</strong><span>${escapeHtml(event.category)} · ${escapeHtml(event.region)}</span></div>
+        <div>${statusPill(event.status, "orange")}<span>${escapeHtml(event.department || "责任部门待确认")}</span></div>
+      </article>`,
+    },
+    {
+      title: "待整改验收",
+      items: WORK_ORDERS.filter((order) => order.column === "review"),
+      empty: "暂无待整改验收工单。",
+      render: (order) => `<article class="ops-stat-detail-row">
+        <div>${priorityBadge(order.priority)}<strong>${escapeHtml(order.title)}</strong><span>${escapeHtml(order.id)} · ${escapeHtml(order.department)}</span></div>
+        <div>${slaText(order.deadline, order.deadlineTone, order.deadlineAt)}<span>${escapeHtml(order.owner)}</span></div>
+      </article>`,
+    },
+  ];
+  const config = configs[index];
+  if (!config) return;
+  openModal(
+    `
+      <div class="modal-head"><h3>${escapeHtml(config.title)}</h3><button class="icon-btn" type="button" data-modal-close aria-label="关闭">×</button></div>
+      <div class="modal-body">
+        <div class="ops-stat-modal-summary">${escapeHtml(stat.label)} · ${escapeHtml(String(stat.value))} ${escapeHtml(stat.unit || "")}</div>
+        ${config.items.length ? config.items.map(config.render).join("") : `<div class="empty-state">${escapeHtml(config.empty)}</div>`}
+      </div>
+      <div class="modal-foot"><button class="secondary-btn" type="button" data-modal-close>关闭</button></div>
+    `,
+    { width: "760px" },
+  );
+}
+
+function eventForTask(taskId) {
+  return EVENTS.find((event) => event.taskId === taskId) || null;
+}
+
+function focusDashboardEvent(eventId) {
+  const pin = document.querySelector(`[data-map-event="${CSS.escape(eventId)}"]`);
+  document.querySelectorAll(".map-event-pin.active").forEach((item) => item.classList.remove("active"));
+  const mapCard = document.querySelector(".ops-dashboard-grid .map-card");
+  if (!pin || !mapCard) return;
+  pin.classList.add("active");
+  mapCard.classList.add("map-focus-active");
+  mapCard.style.setProperty("--map-focus-x", pin.style.left || "50%");
+  mapCard.style.setProperty("--map-focus-y", pin.style.top || "50%");
+}
+
+function openDispatchedTaskDetail(taskId, eventId = "") {
+  const explicitEvent = EVENTS.find((item) => item.id === eventId);
+  const resolvedTaskId = taskId || explicitEvent?.taskId || "";
+  const task = TASKS.find((item) => item.id === resolvedTaskId);
+  const event =
+    explicitEvent ||
+    eventForTask(resolvedTaskId) ||
+    EVENTS.find((item) => item.title === task?.title);
+  if (!task && !event) {
+    toast("未找到对应的已派任务或预警事件", "error");
+    return;
+  }
+  if (event?.id) focusDashboardEvent(event.id);
+  const title = task?.title || event?.title || "已派任务详情";
+  const id = task?.id || event?.id || "";
+  const priority = task?.priority || event?.priority || "S3";
+  const status = task?.status || event?.status || "状态待确认";
+  const region = task?.region || event?.region || "区域待确认";
+  const owner = task?.owner || event?.department || "待分配";
+  openModal(
+    `
+      <div class="modal-head"><h3>${escapeHtml(title)}</h3><button class="icon-btn" type="button" data-modal-close aria-label="关闭">×</button></div>
+      <div class="modal-body">
+        <div class="leader-detail-heading">
+          <div class="event-side-top">${priorityBadge(priority, true)}${statusPill(status, "blue")}</div>
+          <p>${escapeHtml(id)} · ${escapeHtml(region)}</p>
+        </div>
+        <div class="detail-list">
+          <div class="detail-row"><span>当前负责人</span><b>${escapeHtml(owner)}</b></div>
+          <div class="detail-row"><span>任务区域</span><b>${escapeHtml(region)}</b></div>
+          ${task?.deadline ? `<div class="detail-row detail-row-deadline"><span>处置期限</span><b>${slaText(task.deadline, task.deadlineTone, task.deadlineAt)}</b></div>` : ""}
+          ${event?.time ? `<div class="detail-row"><span>最初预警时间</span><b>${escapeHtml(formatWarningTime(event))}</b></div>` : ""}
+          ${task?.requirement ? `<div class="detail-row"><span>执行要求</span><b>${escapeHtml(task.requirement)}</b></div>` : ""}
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="secondary-btn" type="button" data-modal-close>关闭</button>
+        ${event?.id ? `<button class="primary-btn" type="button" data-action="urge-dispatched-task" data-event-id="${escapeHtml(event.id)}" data-task-id="${escapeHtml(task?.id || "")}">催促</button>` : '<button class="primary-btn" type="button" disabled>暂无可催促对象</button>'}
+      </div>
+    `,
+    { width: "720px" },
   );
 }
 
@@ -2114,10 +2314,7 @@ function bindGlobalActions() {
     try {
     const mapEventButton = event.target.closest("[data-map-event]");
     if (mapEventButton) {
-      const map = mapEventButton.closest(".demo-map");
-      map?.querySelectorAll("[data-map-popover]").forEach((item) => {
-        item.hidden = item.dataset.mapPopover !== mapEventButton.dataset.mapEvent;
-      });
+      openDispatchedTaskDetail("", mapEventButton.dataset.mapEvent);
       return;
     }
     if (!event.target.closest("[data-map-popover]")) {
@@ -2157,6 +2354,29 @@ function bindGlobalActions() {
 
     if (action === "retry-backend") {
       window.location.reload();
+      return;
+    }
+
+    if (action === "open-ops-stat") {
+      openOpsStatModal(Number(actionButton.dataset.statIndex));
+      return;
+    }
+
+    if (action === "open-dispatched-task") {
+      openDispatchedTaskDetail(actionButton.dataset.id);
+      return;
+    }
+
+    if (action === "urge-dispatched-task") {
+      actionButton.disabled = true;
+      try {
+        await api.urgeRisk(actionButton.dataset.eventId, "业务运营催促责任部门尽快处理");
+        actionButton.textContent = "已催促";
+        toast("催促已发送，并记录操作日志", "success");
+      } catch (error) {
+        actionButton.disabled = false;
+        toast(error.message || "催促失败，请稍后重试", "error");
+      }
       return;
     }
 
@@ -2438,12 +2658,10 @@ function bindGlobalActions() {
         return;
       }
       const validation = await api.validateRoutePlan(activeRoutePlanId);
-      document.querySelector("#check-count").textContent = validation.valid
-        ? "基础坐标通过"
-        : `${validation.issues.length} 项待处理`;
+      renderRouteValidation(validation);
       toast(
         validation.valid
-          ? "基础坐标检查通过；地图禁飞区与飞机性能校验仍待接入"
+          ? "基础校验通过；正式空间与飞机性能校验仍待相关数据接入"
           : `基础校验未通过：${validation.issues.join("；")}`,
         validation.valid ? "info" : "error",
       );
@@ -2464,12 +2682,10 @@ function bindGlobalActions() {
       });
       activeRoutePlanId = route.id;
       const validation = await api.validateRoutePlan(route.id);
-      document.querySelector("#check-count").textContent = validation.valid
-        ? "基础坐标通过"
-        : `${validation.issues.length} 项待处理`;
+      renderRouteValidation(validation);
       toast(
         validation.valid
-          ? `航线草稿 ${route.id} 已保存，基础坐标校验通过`
+          ? `航线草稿 ${route.id} 已保存，基础校验通过`
           : `航线草稿 ${route.id} 已保存，但校验未通过：${validation.issues.join("；")}`,
         validation.valid ? "success" : "error",
       );
@@ -2507,7 +2723,19 @@ function bindGlobalActions() {
     }
   });
 
+  document.addEventListener("keydown", (event) => {
+    const button = event.target.closest('[role="button"][data-action]');
+    if (button && ["Enter", " "].includes(event.key)) {
+      event.preventDefault();
+      button.click();
+    }
+  });
+
   document.addEventListener("change", (event) => {
+    if (event.target.matches("[data-module-route]")) {
+      navigate(event.target.value);
+      return;
+    }
     if (event.target.id === "map-file-input" && event.target.files?.[0]) {
       void previewMapFile(event.target.files[0]);
     }

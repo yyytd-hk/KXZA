@@ -61,13 +61,13 @@ export function refreshDeadlineLabels(root = document) {
   });
 }
 
-export function statCards(stats) {
+export function statCards(stats, action = "") {
   return `
     <section class="stat-grid" aria-label="关键指标">
       ${stats
         .map(
-          (item) => `
-            <article class="stat-card ${item.tone || "blue"}">
+          (item, index) => `
+            <article class="stat-card ${item.tone || "blue"} ${action ? "stat-card-action" : ""}" ${action ? `data-action="${action}" data-stat-index="${index}" tabindex="0" role="button"` : ""}>
               <div class="stat-label">
                 <span>${escapeHtml(item.label)}</span>
                 <span class="stat-icon">${escapeHtml(item.icon || "数")}</span>
@@ -107,7 +107,7 @@ export function pageHead(title, description, actions = "") {
     <header class="page-head">
       <div>
         <h1>${escapeHtml(title)}</h1>
-        <p>${escapeHtml(description)}</p>
+        ${description ? `<p>${escapeHtml(description)}</p>` : ""}
       </div>
       ${actions ? `<div class="page-actions">${actions}</div>` : ""}
     </header>
@@ -302,22 +302,56 @@ export function mapCanvas({
 
 export function openModal(content, { width = "520px", onMount, modalClass = "" } = {}) {
   const root = document.querySelector("#modal-root");
+  const previousFocus = document.activeElement;
   root.innerHTML = `
     <div class="modal-backdrop" data-modal-backdrop>
-      <section class="modal ${modalClass}" style="width:min(${width}, calc(100vw - 48px))" role="dialog" aria-modal="true">
+      <section class="modal ${modalClass}" style="width:min(${width}, calc(100vw - 48px))" role="dialog" aria-modal="true" tabindex="-1">
         ${content}
       </section>
     </div>
   `;
+  const modal = root.querySelector(".modal");
+  const heading = modal.querySelector(".modal-head h3, .modal-head h2");
+  if (heading) {
+    if (!heading.id) heading.id = `modal-title-${Date.now()}`;
+    modal.setAttribute("aria-labelledby", heading.id);
+  } else {
+    modal.setAttribute("aria-label", "业务详情窗口");
+  }
+  const focusable = () =>
+    [...modal.querySelectorAll(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    )].filter((element) => element.getClientRects().length > 0);
 
   const close = () => {
     root.innerHTML = "";
     document.removeEventListener("keydown", onKeydown);
+    if (previousFocus?.isConnected) {
+      previousFocus.focus({ preventScroll: true });
+    }
   };
 
   const onKeydown = (event) => {
     if (event.key === "Escape") {
+      event.preventDefault();
       close();
+      return;
+    }
+    if (event.key !== "Tab") return;
+    const items = focusable();
+    if (!items.length) {
+      event.preventDefault();
+      modal.focus();
+      return;
+    }
+    const first = items[0];
+    const last = items.at(-1);
+    if (event.shiftKey && (document.activeElement === first || document.activeElement === modal)) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
     }
   };
 
@@ -331,6 +365,8 @@ export function openModal(content, { width = "520px", onMount, modalClass = "" }
   if (onMount) {
     onMount(root, close);
   }
+  const initialFocus = modal.querySelector("[autofocus]") || focusable()[0] || modal;
+  initialFocus.focus({ preventScroll: true });
 
   return close;
 }

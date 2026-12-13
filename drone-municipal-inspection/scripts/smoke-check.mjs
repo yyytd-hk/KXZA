@@ -363,17 +363,110 @@ async function checkCitizenBrowser() {
   await waitForExpression(`Boolean(document.querySelector("[data-report-id]"))`);
   await evaluate(`document.querySelector("[data-report-id]").click()`);
   await waitForExpression(`Boolean(document.querySelector("[data-review]"))`);
-  await evaluate(`document.querySelector("[data-review]").requestSubmit()`);
-  await waitForExpression(`document.querySelector("[data-review] select")?.value === "complete"`);
-  await evaluate(`{ const form = document.querySelector("[data-review]"); form.elements.message.value = "已修复测试设施"; form.requestSubmit(); }`);
-  await waitForExpression(`document.querySelector(".citizen-timeline")?.textContent.includes("已修复测试设施")`);
+  const reviewActions = await evaluate(`({
+    actions: [...document.querySelectorAll('[data-review] select[name="action"] option')].map((item) => item.value),
+    hasDepartment: Boolean(document.querySelector('[data-review] select[name="department"]')),
+    departmentRequired: document.querySelector('[data-review] select[name="department"]')?.required || false
+  })`);
+  if (
+    reviewActions.actions.includes("complete") ||
+    !reviewActions.hasDepartment ||
+    !reviewActions.departmentRequired
+  ) {
+    throw new Error(`Citizen review actions are incorrect: ${JSON.stringify(reviewActions)}`);
+  }
+  await evaluate(`
+    (() => {
+      const form = document.querySelector("[data-review]");
+      form.elements.action.value = "accept";
+      form.elements.action.dispatchEvent(new Event("change", { bubbles: true }));
+      form.elements.department.value = "市政设施部门";
+      form.elements.message.value = "";
+      form.requestSubmit();
+    })()
+  `);
+  await waitForExpression(
+    `document.querySelector(".citizen-timeline")?.textContent.includes("感谢反馈，感谢您对市政巡检运营组的工作支持。") && document.body.innerText.includes("已分配责任部门：市政设施部门")`,
+  );
+  await waitForExpression(`Boolean(document.querySelector("[data-create-order]"))`);
+  const reportId = await evaluate(`document.querySelector(".citizen-id")?.textContent.trim() || ""`);
+  await evaluate(`
+    (() => {
+      const form = document.querySelector("[data-create-order]");
+      form.elements.title.value = "浏览器群众上报整改";
+      form.elements.department.value = "市政设施部门";
+      form.elements.priority.value = "S2";
+      form.requestSubmit();
+    })()
+  `);
+  await waitForExpression(`document.body.innerText.includes("已分派至整改工单")`);
+  const workOrderId = await evaluate(`(document.body.innerText.match(/WO-\\d{8}-\\d{3,}/) || [""])[0]`);
+  if (!/^CR-\d{8}-\d{3,}$/.test(reportId) || !/^WO-\d{8}-\d{3,}$/.test(workOrderId)) {
+    throw new Error(`Citizen report or work-order ID format is invalid: ${JSON.stringify({
+      reportId,
+      workOrderId,
+    })}`);
+  }
   await screenshot("16-operations-citizen-report.png");
+
+  await browserLogin("field", "rectifier01", "Rectify01", "field-tasks");
+  await evaluate(`
+    (async () => {
+      const requestJson = async (url, options = {}) => {
+        const response = await fetch(url, options);
+        const payload = await response.json();
+        if (!response.ok || payload.code !== 0) throw new Error(payload.message || "请求失败");
+      };
+      await requestJson(${JSON.stringify(`/api/work-orders/${workOrderId}/accept`)}, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}"
+      });
+      const bytes = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jSmcAAAAASUVORK5CYII="), (char) => char.charCodeAt(0));
+      const evidence = new FormData();
+      evidence.append("file", new File([bytes], "browser-after.png", { type: "image/png" }));
+      evidence.append("workOrderId", ${JSON.stringify(workOrderId)});
+      evidence.append("longitude", "121.4737");
+      evidence.append("latitude", "31.23042");
+      evidence.append("captureSource", "APP_CAMERA");
+      const evidenceResponse = await fetch("/api/files/evidence", { method: "POST", body: evidence });
+      const evidencePayload = await evidenceResponse.json();
+      if (!evidenceResponse.ok || evidencePayload.code !== 0) throw new Error(evidencePayload.message || "证据上传失败");
+      await requestJson(${JSON.stringify(`/api/work-orders/${workOrderId}/rectification`)}, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          note: "浏览器整改完成",
+          evidenceFileIds: [evidencePayload.data.fileId],
+          captureSource: "APP_CAMERA"
+        })
+      });
+      return true;
+    })()
+  `);
+  await browserLogin("operations", "operator01", "Operator01", "ops-citizen-reports");
+  await evaluate(`
+    (async () => {
+      const response = await fetch(${JSON.stringify(`/api/work-orders/${workOrderId}/verify-evidence`)}, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          decision: "PASS",
+          method: "PHOTO",
+          comment: "已修复测试设施"
+        })
+      });
+      const payload = await response.json();
+      if (!response.ok || payload.code !== 0) throw new Error(payload.message || "整改验收失败");
+      return true;
+    })()
+  `);
   await browserLogin("citizen", "browsercitizen", "Citizen01", "citizen-reports");
   await waitForExpression(`Boolean(document.querySelector(".app-shell.role-citizen [data-action=open-notifications] #notification-count:not(.hidden)"))`);
   await evaluate(`document.querySelector(".app-shell.role-citizen [data-action=open-notifications]").click()`);
   await waitForExpression(`Boolean(document.querySelector("[data-action=open-citizen-report]"))`);
   await evaluate(`document.querySelector("[data-action=open-citizen-report]").click()`);
-  await waitForExpression(`document.querySelector(".citizen-timeline")?.textContent.includes("已修复测试设施") && !document.querySelector(".modal-backdrop")`);
+  await waitForExpression(`document.querySelector(".citizen-timeline")?.textContent.includes("已修复测试设施") && document.body.innerText.includes("已办结") && !document.querySelector(".modal-backdrop")`);
   const citizenLayout = await evaluate(`({
     appShell: Boolean(document.querySelector(".app-shell.role-citizen")),
     topNavigation: Boolean(document.querySelector(".app-shell.role-citizen .sidebar .side-nav")),
@@ -815,15 +908,19 @@ try {
   await sleep(250);
   const exportWindowChecks = await evaluate(`({
     title: document.querySelector("#modal-root .modal-head h3")?.textContent || "",
-    hasFolder: Boolean(document.querySelector('#export-form input[name="folder"]')),
-    hasFileName: Boolean(document.querySelector('#export-form input[name="fileName"]')),
+    hasEventName: Boolean(document.querySelector('#export-form input[name="eventName"]')),
+    hasFixedFolder: Boolean(document.querySelector('#export-form input[name="folder"]')),
+    hasManualFileName: Boolean(document.querySelector('#export-form input[name="fileName"]')),
+    hasExcelPreview: document.querySelector("#export-file-name")?.textContent.endsWith(".xls") || false,
     rootText: document.querySelector("#modal-root .page-note")?.textContent || ""
   })`);
   if (
     !exportWindowChecks.title.includes("导出治理日报") ||
-    !exportWindowChecks.hasFolder ||
-    !exportWindowChecks.hasFileName ||
-    !exportWindowChecks.rootText.includes(join(testDataDir, "exports"))
+    !exportWindowChecks.hasEventName ||
+    exportWindowChecks.hasFixedFolder ||
+    exportWindowChecks.hasManualFileName ||
+    !exportWindowChecks.hasExcelPreview ||
+    !exportWindowChecks.rootText.includes("系统文件保存窗口")
   ) {
     const exportDiagnostics = await evaluate(`({
       buttonExists: Boolean(document.querySelector('[data-action="export-report"]')),
@@ -840,19 +937,79 @@ try {
   await screenshot("02c-export-settings.png");
   await evaluate(`
     (() => {
+      Object.defineProperty(window, "showSaveFilePicker", {
+        configurable: true,
+        value: async (options) => ({
+          name: options.suggestedName,
+          createWritable: async () => ({
+            write: async (blob) => { window.__savedExportBlob = blob; },
+            close: async () => {},
+          }),
+        }),
+      });
+      return true;
+    })()
+  `);
+  await evaluate(`
+    (() => {
       const form = document.querySelector("#export-form");
-      form.elements.folder.value = "浏览器测试/日报";
-      form.elements.fileName.value = "自定义治理日报.csv";
+      form.elements.eventName.value = "治理日报测试";
+      form.elements.eventName.dispatchEvent(new Event("input", { bubbles: true }));
       form.requestSubmit();
     })()
   `);
-  await sleep(650);
+  await waitForExpression(
+    `[...document.querySelectorAll(".toast")].some((item) => item.textContent.includes("Excel 已保存") && item.textContent.includes("治理日报测试.xls"))`,
+  );
   const exportReportToast = await evaluate(
     `[...document.querySelectorAll(".toast")].map((item) => item.textContent).join(" ")`,
   );
-  if (!exportReportToast.includes("自定义治理日报.csv")) {
+  if (!exportReportToast.includes("治理日报测试.xls")) {
     throw new Error("Leader report export did not complete.");
   }
+  const leaderExcelCheck = await evaluate(`(async () => ({
+    size: window.__savedExportBlob?.size || 0,
+    type: window.__savedExportBlob?.type || "",
+    text: window.__savedExportBlob ? await window.__savedExportBlob.text() : ""
+  }))()`);
+  if (
+    leaderExcelCheck.size < 500 ||
+    !leaderExcelCheck.type.includes("application/vnd.ms-excel") ||
+    !leaderExcelCheck.text.includes("<Workbook")
+  ) {
+    throw new Error(`Leader Excel payload is invalid: ${JSON.stringify({
+      size: leaderExcelCheck.size,
+      type: leaderExcelCheck.type,
+    })}`);
+  }
+  await evaluate(`document.querySelector("#toast-root").replaceChildren()`);
+  await evaluate(`document.querySelector('[data-action="export-report"]').click()`);
+  await waitForExpression(`Boolean(document.querySelector("#export-form"))`);
+  await evaluate(`
+    (() => {
+      window.__savedExportBlob = null;
+      Object.defineProperty(window, "showSaveFilePicker", {
+        configurable: true,
+        value: async () => {
+          throw new DOMException("用户取消", "AbortError");
+        },
+      });
+      const form = document.querySelector("#export-form");
+      form.elements.eventName.value = "取消导出测试";
+      form.requestSubmit();
+      return true;
+    })()
+  `);
+  await waitForExpression(`[...document.querySelectorAll(".toast")].some((item) => item.textContent.includes("已取消导出"))`);
+  const cancelledExportChecks = await evaluate(`({
+    hasFilePayload: Boolean(window.__savedExportBlob),
+    hasError: [...document.querySelectorAll(".toast.error")].some((item) => item.textContent.includes("导出失败")),
+    modalStillOpen: Boolean(document.querySelector("#export-form"))
+  })`);
+  if (cancelledExportChecks.hasFilePayload || cancelledExportChecks.hasError || !cancelledExportChecks.modalStillOpen) {
+    throw new Error(`Cancelled export created an invalid state: ${JSON.stringify(cancelledExportChecks)}`);
+  }
+  await evaluate(`document.querySelector("#modal-root [data-modal-close]").click()`);
 
   await evaluate(`location.hash = "leader-risks"`);
   await sleep(350);
@@ -942,19 +1099,72 @@ try {
     throw new Error(`Dashboard map layout or marker colors are invalid: ${JSON.stringify(mapDashboardChecks)}`);
   }
   await evaluate(`document.querySelector(".map-event-pin").click()`);
-  const mapPopoverChecks = await evaluate(`(() => {
-    const popover = [...document.querySelectorAll("[data-map-popover]")].find((item) => !item.hidden);
-    return { visible: Boolean(popover), text: popover?.innerText || "" };
+  await waitForExpression(`Boolean(document.querySelector("#modal-root .modal"))`);
+  const mapDetailChecks = await evaluate(`(() => {
+    const modal = document.querySelector("#modal-root .modal");
+    return {
+      visible: Boolean(modal),
+      text: modal?.innerText || "",
+      centered: (() => {
+        const rect = modal?.getBoundingClientRect();
+        return Boolean(rect && Math.abs((rect.left + rect.right) / 2 - innerWidth / 2) < 3);
+      })()
+    };
   })()`);
-  if (!mapPopoverChecks.visible || !mapPopoverChecks.text.includes("预警时间")) {
-    throw new Error(`Map event popover is missing: ${JSON.stringify(mapPopoverChecks)}`);
+  if (
+    !mapDetailChecks.visible ||
+    !mapDetailChecks.centered ||
+    !mapDetailChecks.text.includes("最初预警时间")
+  ) {
+    throw new Error(`Map event detail is missing: ${JSON.stringify(mapDetailChecks)}`);
   }
+  await evaluate(`document.querySelector("#modal-root [data-modal-close]").click()`);
+  await evaluate(`document.querySelector('[data-action="open-dispatched-task"]').click()`);
+  await waitForExpression(`Boolean(document.querySelector("#modal-root [data-action='urge-dispatched-task']"))`);
+  const listDetailChecks = await evaluate(`({
+    title: document.querySelector("#modal-root .modal-head h3")?.textContent.trim() || "",
+    text: document.querySelector("#modal-root .modal")?.innerText || "",
+    eventId: document.querySelector("#modal-root [data-action='urge-dispatched-task']")?.dataset.eventId || ""
+  })`);
+  await evaluate(`document.querySelector("#modal-root [data-modal-close]").click()`);
+  await evaluate(`
+    (() => {
+      const pin = document.querySelector('[data-map-event="${listDetailChecks.eventId}"]');
+      pin?.click();
+      return Boolean(pin);
+    })()
+  `);
+  await waitForExpression(`Boolean(document.querySelector("#modal-root [data-action='urge-dispatched-task']"))`);
+  const sameMapDetail = await evaluate(`({
+    title: document.querySelector("#modal-root .modal-head h3")?.textContent.trim() || "",
+    text: document.querySelector("#modal-root .modal")?.innerText || "",
+    eventId: document.querySelector("#modal-root [data-action='urge-dispatched-task']")?.dataset.eventId || ""
+  })`);
+  if (
+    !listDetailChecks.text.includes("最初预警时间") ||
+    listDetailChecks.title !== sameMapDetail.title ||
+    listDetailChecks.eventId !== sameMapDetail.eventId
+  ) {
+    throw new Error(`Task list and map detail are inconsistent: ${JSON.stringify({
+      listDetailChecks,
+      sameMapDetail,
+    })}`);
+  }
+  await evaluate(`document.querySelector("#modal-root [data-action='urge-dispatched-task']").click()`);
+  await waitForExpression(`[...document.querySelectorAll(".toast")].some((item) => item.textContent.includes("催促已发送"))`);
+  await evaluate(`document.querySelector("#modal-root [data-modal-close]").click()`);
   await screenshot("03-operations-dashboard.png");
 
-  await evaluate(`document.querySelector('[data-route="ops-review"]').click()`);
-  await waitForExpression(`Boolean(document.querySelector('.workspace-subnav [data-route="ops-events"]'))`);
-  await evaluate(`document.querySelector('.workspace-subnav [data-route="ops-events"]').click()`);
-  await waitForExpression(`location.hash === "#ops-events" && document.querySelector('.nav-link.active')?.dataset.route === "ops-review"`);
+  await evaluate(`document.querySelector('[data-route="ops-tasks"]').click()`);
+  await waitForExpression(`Boolean(document.querySelector('[data-module-route] option[value="ops-events"]'))`);
+  await evaluate(`
+    (() => {
+      const select = document.querySelector("[data-module-route]");
+      select.value = "ops-events";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    })()
+  `);
+  await waitForExpression(`location.hash === "#ops-events" && document.querySelector('.nav-link.active')?.dataset.route === "ops-tasks"`);
   await sleep(350);
   await evaluate(`
     (() => {
@@ -1057,6 +1267,10 @@ try {
     footerVisible: (() => { const footer = document.querySelector(".route-footer"); const rect = footer?.getBoundingClientRect(); return Boolean(rect && rect.top < innerHeight && rect.bottom <= innerHeight + 1); })(),
     waypointCount: document.querySelector("#waypoint-count")?.textContent || "",
     hasRoiList: document.body.innerText.includes("ROI 列表"),
+    roiFocused: document.querySelector(".route-focus-map")?.dataset.roiFocus === "true",
+    roiShapeCount: document.querySelectorAll(".route-roi-shape").length,
+    hasGeometryWarning: Boolean(document.querySelector(".route-map-notice")),
+    hasValidationRules: document.querySelector(".route-validation-rules")?.innerText.includes("2–120") || false,
     taskPackage: document.querySelector(".mission-summary h3")?.textContent || "",
     roiListText: document.querySelector(".roi-route-list")?.innerText || "",
     headingSize: getComputedStyle(document.querySelector(".page-head h1")).fontSize,
@@ -1066,6 +1280,10 @@ try {
     !fieldChecks.hasWorkbench ||
     !fieldChecks.footerVisible ||
     !fieldChecks.hasRoiList ||
+    !fieldChecks.roiFocused ||
+    fieldChecks.roiShapeCount < 1 ||
+    fieldChecks.hasGeometryWarning ||
+    !fieldChecks.hasValidationRules ||
     !fieldChecks.taskPackage.includes("暴雨预警排水口核验") ||
     !fieldChecks.roiListText.includes("ROI-DRAIN-03") ||
     fieldChecks.headingSize !== "36px" ||
@@ -1078,7 +1296,7 @@ try {
   const routeSaveToast = await evaluate(
     `[...document.querySelectorAll(".toast")].map((item) => item.textContent).join(" ")`,
   );
-  if (!routeSaveToast.includes("航线草稿")) {
+  if (!routeSaveToast.includes("航线草稿") || !routeSaveToast.includes("基础校验通过")) {
     throw new Error("Route draft was not saved through the backend API.");
   }
   await evaluate(`document.querySelector('[data-action="validate-route"]').click()`);
@@ -1086,8 +1304,8 @@ try {
   const routeValidationToast = await evaluate(
     `[...document.querySelectorAll(".toast")].map((item) => item.textContent).join(" ")`,
   );
-  if (!routeValidationToast.includes("基础校验未通过")) {
-    throw new Error("Route draft should require real map coordinates before validation.");
+  if (!routeValidationToast.includes("基础校验通过")) {
+    throw new Error(`Route draft basic validation did not pass: ${routeValidationToast}`);
   }
   await screenshot("04-field-route.png");
 
@@ -1279,13 +1497,15 @@ try {
         await sleep(250);
         const recordExportWindow = await evaluate(`({
           title: document.querySelector("#modal-root .modal-head h3")?.textContent || "",
-          hasFolder: Boolean(document.querySelector('#export-form input[name="folder"]')),
-          hasFileName: Boolean(document.querySelector('#export-form input[name="fileName"]'))
+          hasEventName: Boolean(document.querySelector('#export-form input[name="eventName"]')),
+          hasFixedFolder: Boolean(document.querySelector('#export-form input[name="folder"]')),
+          hasExcelPreview: document.querySelector("#export-file-name")?.textContent.endsWith(".xls") || false
         })`);
         if (
           !recordExportWindow.title.includes("导出执行记录") ||
-          !recordExportWindow.hasFolder ||
-          !recordExportWindow.hasFileName
+          !recordExportWindow.hasEventName ||
+          recordExportWindow.hasFixedFolder ||
+          !recordExportWindow.hasExcelPreview
         ) {
           throw new Error(
             `Record export window is incomplete: ${JSON.stringify(recordExportWindow)}`,
@@ -1293,18 +1513,50 @@ try {
         }
         await evaluate(`
           (() => {
+            Object.defineProperty(window, "showSaveFilePicker", {
+              configurable: true,
+              value: async (options) => ({
+                name: options.suggestedName,
+                createWritable: async () => ({
+                  write: async (blob) => { window.__savedRecordExportBlob = blob; },
+                  close: async () => {},
+                }),
+              }),
+            });
+            return true;
+          })()
+        `);
+        await evaluate(`
+          (() => {
             const form = document.querySelector("#export-form");
-            form.elements.folder.value = "浏览器测试/记录";
-            form.elements.fileName.value = "自定义执行记录.csv";
+            form.elements.eventName.value = "执行记录测试";
+            form.elements.eventName.dispatchEvent(new Event("input", { bubbles: true }));
             form.requestSubmit();
           })()
         `);
-        await sleep(650);
+        await waitForExpression(
+          `[...document.querySelectorAll(".toast")].some((item) => item.textContent.includes("Excel 已保存") && item.textContent.includes("执行记录测试.xls"))`,
+        );
         const exportRecordToast = await evaluate(
           `[...document.querySelectorAll(".toast")].map((item) => item.textContent).join(" ")`,
         );
-        if (!exportRecordToast.includes("自定义执行记录.csv")) {
+        if (!exportRecordToast.includes("执行记录测试.xls")) {
           throw new Error("Flight record export did not complete.");
+        }
+        const recordExcelCheck = await evaluate(`(async () => ({
+          size: window.__savedRecordExportBlob?.size || 0,
+          type: window.__savedRecordExportBlob?.type || "",
+          text: window.__savedRecordExportBlob ? await window.__savedRecordExportBlob.text() : ""
+        }))()`);
+        if (
+          recordExcelCheck.size < 500 ||
+          !recordExcelCheck.type.includes("application/vnd.ms-excel") ||
+          !recordExcelCheck.text.includes("架次编号")
+        ) {
+          throw new Error(`Flight Excel payload is invalid: ${JSON.stringify({
+            size: recordExcelCheck.size,
+            type: recordExcelCheck.type,
+          })}`);
         }
       }
       routeChecks.push(`${role}/${page}`);
@@ -1441,17 +1693,6 @@ try {
     );
   }
   await screenshot("13-approval-evidence.png");
-  const expectedExports = [
-    join(testDataDir, "exports", "浏览器测试", "日报", "自定义治理日报.csv"),
-    join(testDataDir, "exports", "浏览器测试", "记录", "自定义执行记录.csv"),
-  ];
-  const generatedExports = expectedExports.filter((path) => existsSync(path));
-  if (generatedExports.length < 2) {
-    throw new Error(
-      `Expected leader and field CSV exports: ${JSON.stringify(generatedExports)}`,
-    );
-  }
-
   const citizenMobileFits = await checkCitizenBrowser();
 
   console.log(
@@ -1473,7 +1714,7 @@ try {
         mapImport: { ...mapImportPreview, imported: mapImported, published: mapPublished },
         verification: verificationUiChecks,
         field: fieldChecks,
-        generatedExports,
+        exports: "Excel payload and system save interaction validated",
         allPagesChecked: routeChecks.length,
         screenshots: artifactDir,
       },

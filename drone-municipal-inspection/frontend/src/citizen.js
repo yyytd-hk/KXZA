@@ -140,27 +140,43 @@ function renderHistory(report) {
 function mountReview(root, report, notify, reload) {
   const actions = {
     accept: "受理并确认有效", supplement: "退回补充", reject: "不予受理",
-    duplicate: "标记重复", complete: "办结并反馈群众",
+    duplicate: "标记重复",
   };
   const allowed = report.workOrderId ? [] : report.status === "pending"
     ? ["accept", "supplement", "reject", "duplicate"] : report.status === "processing"
-      ? ["complete", "supplement", "reject", "duplicate"] : [];
+      ? ["supplement", "reject", "duplicate"] : [];
   root.innerHTML = `
     ${allowed.length ? `<form data-review class="citizen-form">
       <label>处理操作<select name="action">${options(Object.fromEntries(allowed.map((id) => [id, actions[id]])))}</select></label>
+      <label data-assign-department hidden>责任部门
+        <select name="department">
+          <option value="">请选择责任部门</option>
+          ${DEPARTMENT_OPTIONS.slice(3).map((value) =>
+            `<option value="${h(value)}" ${report.assignedDepartment === value ? "selected" : ""}>${h(value)}</option>`,
+          ).join("")}
+        </select>
+      </label>
       <label>群众可见反馈<textarea name="message" maxlength="1000" rows="3"></textarea></label>
       ${errorLine}<button class="primary-btn" type="submit">提交处理结果</button>
     </form>` : ""}
-    ${report.workOrderId ? `<p class="citizen-muted">关联整改工单 ${h(report.workOrderId)}，验收通过后自动同步公开结果。</p>` : ""}
+    ${report.assignedDepartment ? `<p class="citizen-muted">已分配责任部门：<strong>${h(report.assignedDepartment)}</strong></p>` : ""}
+    ${report.workOrderId ? `<p class="citizen-muted">已分派至整改工单 ${h(report.workOrderId)}，验收通过后自动同步公开结果。</p>` : ""}
     ${report.status === "processing" && !report.workOrderId ? `
       <details><summary>关联或创建整改工单</summary>
+        <h4>分派责任部门</h4>
+        <p class="citizen-muted">选择责任部门并创建整改工单，或关联一张尚未关闭的既有工单。</p>
         <form data-link class="citizen-form">
           <label>关联现有工单<select name="workOrderId" required><option value="">加载工单中…</option></select></label>
           ${errorLine}<button type="submit" class="secondary-btn">关联工单</button>
         </form>
         <form data-create-order class="citizen-form">
           <label>新工单名称<input name="title" required maxlength="120" value="${h(report.category + "整改")}"></label>
-          <label>责任部门<select name="department">${options(Object.fromEntries(DEPARTMENT_OPTIONS.slice(3).map((value) => [value, value])))}</select></label>
+          <label>责任部门<select name="department">
+            <option value="">请选择责任部门</option>
+            ${DEPARTMENT_OPTIONS.slice(3).map((value) =>
+              `<option value="${h(value)}" ${report.assignedDepartment === value ? "selected" : ""}>${h(value)}</option>`,
+            ).join("")}
+          </select></label>
           <label>优先级<select name="priority">${options(Object.fromEntries(Object.entries(PRIORITY_META).map(([id, value]) => [id, id + " · " + value.label])))}</select></label>
           ${errorLine}<button type="submit" class="secondary-btn">创建并关联整改工单</button>
         </form>
@@ -172,9 +188,16 @@ function mountReview(root, report, notify, reload) {
   const send = (body) => json(`/reports/${report.id}/review`, "POST", body);
   const review = root.querySelector("[data-review]");
   if (review) {
-    const syncRequired = () => { review.elements.message.required = review.elements.action.value !== "accept"; };
-    review.elements.action.onchange = syncRequired;
-    syncRequired();
+    review.elements.message.required = false;
+    review.elements.message.placeholder = "可留空，系统将保存默认感谢反馈";
+    const assignment = review.querySelector("[data-assign-department]");
+    const syncDepartmentField = () => {
+      const accepting = review.elements.action.value === "accept";
+      assignment.hidden = !accepting;
+      review.elements.department.required = accepting;
+    };
+    review.elements.action.addEventListener("change", syncDepartmentField);
+    syncDepartmentField();
     onSubmit(review, async (data) => { await send(Object.fromEntries(data)); await reload(); });
   }
   onSubmit(root.querySelector("[data-note]"), async (data) => {
@@ -187,7 +210,7 @@ function mountReview(root, report, notify, reload) {
     api.getWorkOrders().then((orders) => {
       select.innerHTML = '<option value="">选择未关闭的工单</option>' +
         orders.filter((order) => order.column !== "closed").map((order) =>
-          `<option value="${h(order.id)}">${h(order.title)} · ${h(order.id)}</option>`
+          `<option value="${h(order.id)}">${h(order.title)} · ${h(order.department || "责任部门待确认")} · ${h(order.id)}</option>`
         ).join("");
     }).catch((error) => { select.replaceChildren(new Option("工单加载失败", "")); showError(link, error.message); });
     onSubmit(link, async (data) => { await send({ action: "link", workOrderId: data.get("workOrderId") }); await reload(); });

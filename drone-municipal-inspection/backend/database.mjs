@@ -413,9 +413,10 @@ function insertSeedBusinessData() {
     INSERT OR IGNORE INTO rois (
       id, name, type, category, priority, region, requirement, rule,
       geometry_json, data_scope, status, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 'demo', 'active', ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'demo', 'active', ?, ?)
   `);
   for (const roi of ROI_ITEMS) {
+    const geometryJson = roi.geometry ? JSON.stringify(roi.geometry) : null;
     roiStatement.run(
       roi.id,
       roi.name,
@@ -425,9 +426,16 @@ function insertSeedBusinessData() {
       roi.region,
       roi.requirement,
       roi.rule,
+      geometryJson,
       now,
       now,
     );
+    if (geometryJson) {
+      db.prepare(`
+        UPDATE rois SET geometry_json = ?, updated_at = ?
+        WHERE id = ? AND (geometry_json IS NULL OR geometry_json = '')
+      `).run(geometryJson, now, roi.id);
+    }
   }
 
   const ruleStatement = db.prepare(`
@@ -479,11 +487,12 @@ function insertSeedBusinessData() {
     INSERT OR IGNORE INTO events (
       id, task_id, title, priority, category, source, region, confidence,
       status, event_time, coordinates, data_scope, created_at, updated_at
-    ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'demo', ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'demo', ?, ?)
   `);
   for (const event of EVENTS) {
     eventStatement.run(
       event.id,
+      event.taskId || null,
       event.title,
       event.priority,
       event.category,
@@ -496,6 +505,12 @@ function insertSeedBusinessData() {
       now,
       now,
     );
+    if (event.taskId) {
+      db.prepare(`
+        UPDATE events SET task_id = COALESCE(task_id, ?), updated_at = ?
+        WHERE id = ?
+      `).run(event.taskId, now, event.id);
+    }
   }
 
   const riskStatement = db.prepare(`

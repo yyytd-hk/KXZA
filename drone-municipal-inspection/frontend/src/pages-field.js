@@ -17,10 +17,223 @@ import {
   taskCard,
 } from "./ui.js";
 
-let routePoints = ROUTE_DEFAULT_POINTS.map((point, index) => ({
-  ...point,
-  index: index + 1,
-}));
+const FALLBACK_ROUTE_BOUNDS = Object.freeze({
+  minLongitude: 121.4250,
+  maxLongitude: 121.4310,
+  minLatitude: 31.2350,
+  maxLatitude: 31.2420,
+});
+let routePoints = [];
+let routeTaskContextId = "";
+let activeRouteRois = [];
+let routeProjection = createMapProjection(FALLBACK_ROUTE_BOUNDS);
+let routeGeometryNotice = "";
+
+function clamp(value, minimum, maximum) {
+  return Math.min(maximum, Math.max(minimum, value));
+}
+
+function coordinatePairs(geometry) {
+  const pairs = [];
+  const walk = (value) => {
+    if (
+      Array.isArray(value) &&
+      value.length >= 2 &&
+      Number.isFinite(Number(value[0])) &&
+      Number.isFinite(Number(value[1]))
+    ) {
+      const longitude = Number(value[0]);
+      const latitude = Number(value[1]);
+      if (
+        longitude >= -180 &&
+        longitude <= 180 &&
+        latitude >= -90 &&
+        latitude <= 90
+      ) {
+        pairs.push([longitude, latitude]);
+      }
+      return;
+    }
+    if (Array.isArray(value)) value.forEach(walk);
+  };
+  walk(geometry?.coordinates);
+  return pairs;
+}
+
+function geometryIsPlausible(geometry) {
+  const type = geometry?.type;
+  const pairs = coordinatePairs(geometry);
+  if (type === "Point") return pairs.length >= 1;
+  if (type === "LineString" || type === "MultiLineString") return pairs.length >= 2;
+  if (type === "Polygon" || type === "MultiPolygon") return pairs.length >= 3;
+  return pairs.length >= 1;
+}
+
+function taskRoiGeometry(rois) {
+  const pairs = rois.flatMap((roi) => coordinatePairs(roi.geometry));
+  if (!pairs.length) {
+    return {
+      valid: false,
+      reason: rois.length
+        ? "任务包中的 ROI 缺少有效经纬度，地图已保留默认位置。"
+        : "任务包尚未绑定 ROI，地图已保留默认位置。",
+      pairs,
+    };
+  }
+  const invalidRoi = rois.find((roi) => !geometryIsPlausible(roi.geometry));
+  if (invalidRoi) {
+    return {
+      valid: false,
+      reason: `${invalidRoi.id} 的点位数不足或几何数据不合法，已使用可用点位显示，请运营重新导入。`,
+      pairs,
+    };
+  }
+  return { valid: true, reason: "", pairs };
+}
+
+function createMapProjection(bounds) {
+  const centerLongitude = (bounds.minLongitude + bounds.maxLongitude) / 2;
+  const centerLatitude = (bounds.minLatitude + bounds.maxLatitude) / 2;
+  const longitudeSpan = Math.max(0.001, bounds.maxLongitude - bounds.minLongitude);
+  const latitudeSpan = Math.max(0.001, bounds.maxLatitude - bounds.minLatitude);
+  const geographyRatio =
+    (longitudeSpan * Math.cos((centerLatitude * Math.PI) / 180)) / latitudeSpan;
+  const mapRatio = 1.45;
+  let width = 0.78;
+  let height = 0.72;
+  if (geographyRatio > mapRatio) {
+    height = width / geographyRatio;
+  } else {
+    width = height * geographyRatio;
+  }
+  width = Math.min(0.82, Math.max(0.28, width));
+  height = Math.min(0.74, Math.max(0.28, height));
+  return {
+    centerLongitude,
+    centerLatitude,
+    longitudeSpan,
+    latitudeSpan,
+    width,
+    height,
+    toMap(longitude, latitude) {
+      return {
+        x: 50 + ((longitude - centerLongitude) / longitudeSpan) * width * 100,
+        y: 50 - ((latitude - centerLatitude) / latitudeSpan) * height * 100,
+      };
+    },
+    fromMap(x, y) {
+      return {
+        longitude:
+          centerLongitude + ((x - 50) / 100 / width) * longitudeSpan,
+        latitude:
+          centerLatitude - ((y - 50) / 100 / height) * latitudeSpan,
+      };
+    },
+  };
+}
+
+function projectionForRois(rois) {
+  const geometry = taskRoiGeometry(rois);
+  if (!geometry.pairs.length) {
+    return {
+      projection: createMapProjection(FALLBACK_ROUTE_BOUNDS),
+      ...geometry,
+    };
+  }
+  const longitudes = geometry.pairs.map(([longitude]) => longitude);
+  const latitudes = geometry.pairs.map(([, latitude]) => latitude);
+  const paddingLongitude = Math.max(
+    0.0003,
+    (Math.max(...longitudes) - Math.min(...longitudes)) * 0.16,
+  );
+  const paddingLatitude = Math.max(
+    0.0003,
+    (Math.max(...latitudes) - Math.min(...latitudes)) * 0.16,
+  );
+  return {
+    projection: createMapProjection({
+      minLongitude: Math.min(...longitudes) - paddingLongitude,
+      maxLongitude: Math.max(...longitudes) + paddingLongitude,
+      minLatitude: Math.min(...latitudes) - paddingLatitude,
+      maxLatitude: Math.max(...latitudes) + paddingLatitude,
+    }),
+    ...geometry,
+  };
+}
+
+function coordinateAtMapPoint(projection, x, y) {
+  const point = projection.fromMap(x, y);
+  return {
+    longitude: Number(point.longitude.toFixed(6)),
+    latitude: Number(point.latitude.toFixed(6)),
+  };
+}
+
+function defaultTaskRoute(projection) {
+  return ROUTE_DEFAULT_POINTS.map((point, index) => ({
+    ...point,
+    ...coordinateAtMapPoint(projection, point.x, point.y),
+    index: index + 1,
+  }));
+}
+
+function prepareTaskRoute(task, rois) {
+  if (routeTaskContextId === task.id) return;
+  const resolved = projectionForRois(rois);
+  activeRouteRois = rois;
+  routeProjection = resolved.projection;
+  routeGeometryNotice = resolved.reason;
+  routeTaskContextId = task.id;
+  routePoints = defaultTaskRoute(routeProjection);
+}
+
+function renderGeometryShape(geometry, roi, projection) {
+  if (!geometryIsPlausible(geometry)) return "";
+  const shapeClass = `route-roi-shape priority-${String(roi.priority || "S2").toLowerCase()}`;
+  const point = (coordinate) => {
+    const mapped = projection.toMap(coordinate[0], coordinate[1]);
+    return `${mapped.x.toFixed(3)},${mapped.y.toFixed(3)}`;
+  };
+  if (geometry.type === "Point") {
+    const mapped = projection.toMap(geometry.coordinates[0], geometry.coordinates[1]);
+    return `<circle class="${shapeClass}" cx="${mapped.x}" cy="${mapped.y}" r="1.45"><title>${escapeHtml(roi.id)} ${escapeHtml(roi.name)}</title></circle>`;
+  }
+  if (geometry.type === "LineString") {
+    return `<polyline class="${shapeClass}" points="${geometry.coordinates.map(point).join(" ")}"><title>${escapeHtml(roi.id)} ${escapeHtml(roi.name)}</title></polyline>`;
+  }
+  if (geometry.type === "MultiLineString") {
+    return geometry.coordinates.map((line) =>
+      `<polyline class="${shapeClass}" points="${line.map(point).join(" ")}"><title>${escapeHtml(roi.id)} ${escapeHtml(roi.name)}</title></polyline>`,
+    ).join("");
+  }
+  const polygons =
+    geometry.type === "Polygon"
+      ? [geometry.coordinates]
+      : geometry.type === "MultiPolygon"
+        ? geometry.coordinates
+        : [];
+  return polygons.map((polygon) =>
+    polygon.map((ring) =>
+      `<polygon class="${shapeClass}" points="${ring.map(point).join(" ")}"><title>${escapeHtml(roi.id)} ${escapeHtml(roi.name)}</title></polygon>`,
+    ).join(""),
+  ).join("");
+}
+
+function roiFocusMarkup(rois, projection) {
+  const shapes = rois.map((roi) => renderGeometryShape(roi.geometry, roi, projection)).join("");
+  const labels = rois.map((roi, index) => {
+    const pairs = coordinatePairs(roi.geometry);
+    if (!pairs.length) return "";
+    const longitude = pairs.reduce((sum, pair) => sum + pair[0], 0) / pairs.length;
+    const latitude = pairs.reduce((sum, pair) => sum + pair[1], 0) / pairs.length;
+    const mapped = projection.toMap(longitude, latitude);
+    return `<span class="route-roi-label" style="left:${clamp(mapped.x, 8, 92)}%;top:${clamp(mapped.y, 10, 90)}%"><b>${escapeHtml(roi.id)}</b>${index === 0 ? escapeHtml(roi.name) : ""}</span>`;
+  }).join("");
+  return {
+    shapes,
+    labels,
+  };
+}
 
 function fieldTasks(fieldPosition = "pilot") {
   const isRectifier = fieldPosition === "rectifier";
@@ -59,11 +272,11 @@ function fieldTasks(fieldPosition = "pilot") {
 }
 
 function routeMapMarkup(task, taskRois) {
-  const overlayRois = taskRois.slice(0, 2);
+  const focus = roiFocusMarkup(taskRois, routeProjection);
   return `
     <div class="route-map-wrap" id="route-map">
       <div class="map-toolbar">
-        <span class="map-title-chip">${escapeHtml(task.region)} · ${escapeHtml(task.title)}</span>
+        <span class="map-title-chip" data-roi-focus="${routeGeometryNotice ? "fallback" : "focused"}">${escapeHtml(task.region)} · ${escapeHtml(task.title)} · ${routeGeometryNotice ? "默认地图位置" : "已自动定位 ROI"}</span>
         <div class="map-layer-tools">
           <button class="map-layer-chip active" type="button" data-action="route-layer">标准</button>
           <button class="map-layer-chip" type="button" data-action="route-layer">卫星</button>
@@ -71,34 +284,36 @@ function routeMapMarkup(task, taskRois) {
           <button class="map-layer-chip" type="button" data-action="route-layer">安全走廊</button>
         </div>
       </div>
-      <div class="demo-map interactive-map">
-        <div class="map-building building-1"></div>
-        <div class="map-building building-2"></div>
-        <div class="map-building building-3"></div>
-        <div class="map-building building-4"></div>
-        <div class="map-building building-5"></div>
-        <div class="map-building building-6"></div>
-        <div class="map-road horizontal-1"></div>
-        <div class="map-road horizontal-2"></div>
-        <div class="map-road vertical-1"></div>
-        <div class="map-road vertical-2"></div>
-        <div class="map-park"></div>
-        <div class="water"></div>
-        ${overlayRois[0] ? `<div class="roi-area roi-a"><span class="roi-tag">${escapeHtml(overlayRois[0].name)}</span></div>` : ""}
-        ${overlayRois[1] ? `<div class="roi-area roi-b"><span class="roi-tag">${escapeHtml(overlayRois[1].name)}</span></div>` : ""}
+      <div class="demo-map interactive-map route-focus-map" data-roi-focus="${routeGeometryNotice ? "false" : "true"}" data-task-id="${escapeHtml(task.id)}">
+        <div class="route-map-base">
+          <div class="map-building building-1"></div>
+          <div class="map-building building-2"></div>
+          <div class="map-building building-3"></div>
+          <div class="map-building building-4"></div>
+          <div class="map-building building-5"></div>
+          <div class="map-building building-6"></div>
+          <div class="map-road horizontal-1"></div>
+          <div class="map-road horizontal-2"></div>
+          <div class="map-road vertical-1"></div>
+          <div class="map-road vertical-2"></div>
+          <div class="map-park"></div>
+          <div class="water"></div>
+        </div>
+        <svg class="route-roi-layer" viewBox="0 0 100 100" preserveAspectRatio="none" aria-label="任务 ROI 高亮范围">
+          ${focus.shapes}
+        </svg>
+        <div class="route-roi-labels">${focus.labels}</div>
         <div class="no-fly-zone"><span>临时禁飞区</span></div>
         <svg class="route-line" id="route-line" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
+        ${routeGeometryNotice ? `<div class="route-map-notice" role="status">${escapeHtml(routeGeometryNotice)}</div>` : ""}
       </div>
-      <div class="route-instruction">飞手手工规划 · 点击地图添加航点 · 系统只校验约束</div>
+      <div class="route-instruction">已按任务包 ROI 自动缩放 · 点击地图添加航点 · 手动缩放和平移不会被反复重置</div>
     </div>
   `;
 }
 
 function fieldRoute(task, taskRois) {
-  routePoints = ROUTE_DEFAULT_POINTS.map((point, index) => ({
-    ...point,
-    index: index + 1,
-  }));
+  prepareTaskRoute(task, taskRois);
   return `
     ${pageHead(
       "航线设计工作台",
@@ -167,12 +382,19 @@ function fieldRoute(task, taskRois) {
             <span>返航余量 30%<br><b id="route-length">约 320 m</b></span>
           </div>
         </div>
-        <div class="route-section">
-          <div class="route-section-title">系统校验 <span id="check-count">3 项通过</span></div>
-          <div class="check-list">
-            <div class="check-item"><i class="check-icon">✓</i>未穿越禁飞区与地理围栏</div>
-            <div class="check-item"><i class="check-icon">✓</i>电量与返航余量满足要求</div>
-            <div class="check-item warn"><i class="check-icon">!</i>2 号观察点距树木较近，建议外移 3m</div>
+        <div class="route-section route-validation-section">
+          <div class="route-section-title">基础校验准则 <span>固定展示</span></div>
+          <ol class="route-validation-rules">
+            <li>航点数量为 2–120 个，必须形成可执行航线。</li>
+            <li>纬度须在 -90～90，经度须在 -180～180。</li>
+            <li>飞行高度须在 10～120 m，巡航速度须在 1～15 m/s。</li>
+            <li>相邻航点不得重合，单段航程不得超过 5 km。</li>
+            <li>全航线总航程不得超过 30 km。</li>
+          </ol>
+          <p class="route-validation-help">未通过时保留草稿并逐项提示；禁飞区、建筑缓冲和飞机性能数据接入后再执行正式空间校验。</p>
+          <div class="route-validation-heading">本次校验结果 <span id="check-count" class="status-pill status-blue">尚未校验</span></div>
+          <div class="check-list" id="route-validation-results">
+            <div class="check-item"><i class="check-icon">i</i>保存或点击“基础校验”后显示结果</div>
           </div>
         </div>
       </aside>
@@ -433,9 +655,37 @@ function renderRouteMetrics() {
   const count = document.querySelector("#waypoint-count");
   const length = document.querySelector("#route-length");
   const battery = document.querySelector("#battery-value");
+  let distance = 0;
+  for (let index = 1; index < routePoints.length; index += 1) {
+    const previous = routePoints[index - 1];
+    const current = routePoints[index];
+    if (
+      Number.isFinite(Number(previous.longitude)) &&
+      Number.isFinite(Number(previous.latitude)) &&
+      Number.isFinite(Number(current.longitude)) &&
+      Number.isFinite(Number(current.latitude))
+    ) {
+      const radius = 6_371_000;
+      const radians = (degrees) => (Number(degrees) * Math.PI) / 180;
+      const latitude1 = radians(previous.latitude);
+      const latitude2 = radians(current.latitude);
+      const latitudeDelta = latitude2 - latitude1;
+      const longitudeDelta = radians(current.longitude - previous.longitude);
+      const value =
+        Math.sin(latitudeDelta / 2) ** 2 +
+        Math.cos(latitude1) * Math.cos(latitude2) * Math.sin(longitudeDelta / 2) ** 2;
+      distance += 2 * radius * Math.asin(Math.min(1, Math.sqrt(value)));
+    }
+  }
   if (count) count.textContent = String(routePoints.length);
-  if (length) length.textContent = `约 ${Math.max(0, routePoints.length - 1) * 46} m`;
-  if (battery) battery.textContent = `${Math.min(92, 38 + Math.max(0, routePoints.length - 1) * 4)}%`;
+  if (length) {
+    length.textContent = distance >= 1000
+      ? `约 ${(distance / 1000).toFixed(2)} km`
+      : `约 ${Math.round(distance)} m`;
+  }
+  if (battery) {
+    battery.textContent = `${Math.min(92, Math.round(34 + distance / 90))}%`;
+  }
 }
 
 export function mountFieldPage(pageId, { toast }) {
@@ -454,19 +704,19 @@ export function mountFieldPage(pageId, { toast }) {
 
   if (pageId === "field-route") {
     const map = document.querySelector("#route-map");
+    const mapCanvas = map?.querySelector(".demo-map");
     renderRouteOverlay();
 
-    map?.addEventListener("click", (event) => {
-      if (event.target.closest(".map-toolbar") || event.target.closest(".route-instruction")) {
-        return;
-      }
-      const rect = map.getBoundingClientRect();
+    mapCanvas?.addEventListener("click", (event) => {
+      const rect = mapCanvas.getBoundingClientRect();
       const x = ((event.clientX - rect.left) / rect.width) * 100;
       const y = ((event.clientY - rect.top) / rect.height) * 100;
-      if (x < 2 || x > 98 || y < 5 || y > 96) return;
+      if (x < 2 || x > 98 || y < 2 || y > 98) return;
+      const coordinate = coordinateAtMapPoint(routeProjection, x, y);
       routePoints.push({
         x: Number(x.toFixed(2)),
         y: Number(y.toFixed(2)),
+        ...coordinate,
         label: `观察点 ${routePoints.length + 1}`,
         index: routePoints.length + 1,
       });
@@ -497,6 +747,8 @@ export function getRouteDraft() {
   return {
     waypoints: routePoints.map((point, index) => ({
       sequence: index + 1,
+      longitude: Number(point.longitude),
+      latitude: Number(point.latitude),
       mapX: point.x,
       mapY: point.y,
       label: point.label,
@@ -516,9 +768,30 @@ export function getRouteDraft() {
 }
 
 export function resetRoutePoints() {
-  routePoints = ROUTE_DEFAULT_POINTS.map((point, index) => ({
-    ...point,
-    index: index + 1,
-  }));
+  routePoints = defaultTaskRoute(routeProjection);
   renderRouteOverlay();
+}
+
+export function renderRouteValidation(validation) {
+  const heading = document.querySelector("#check-count");
+  const results = document.querySelector("#route-validation-results");
+  if (heading) {
+    heading.textContent = validation.valid
+      ? "基础校验通过"
+      : `${validation.issues.length} 项待处理`;
+    heading.className = validation.valid
+      ? "status-pill status-green"
+      : "status-pill status-red";
+  }
+  if (results) {
+    const passed = validation.valid
+      ? '<div class="check-item"><i class="check-icon">✓</i>航点数量、经纬度、高度、速度与航段距离均符合准则</div>'
+      : validation.issues
+        .map((issue) => `<div class="check-item error"><i class="check-icon">×</i>${escapeHtml(issue)}</div>`)
+        .join("");
+    const warnings = validation.warnings
+      .map((warning) => `<div class="check-item warn"><i class="check-icon">!</i>${escapeHtml(warning)}</div>`)
+      .join("");
+    results.innerHTML = `${passed}${warnings}`;
+  }
 }
