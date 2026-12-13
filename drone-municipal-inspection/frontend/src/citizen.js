@@ -281,9 +281,15 @@ async function mountReports(root, operator, context) {
       const target = root.querySelector("[data-report-list]");
       target.innerHTML = reports.length ? reports.map((item) => `
         <article class="citizen-record">
-          <div><h3>${h(item.category)} <span class="citizen-status">${h(REPORT_STATUS[item.status])}</span></h3>
-          <p>${h(item.location)}</p><small>${date(item.updatedAt)} · ${h(item.id)}</small></div>
-          <button type="button" class="secondary-btn" data-report-id="${h(item.id)}">查看详情</button>
+          <div class="citizen-record-copy">
+            <h3><span>${h(item.category)}</span> <span class="citizen-status">${h(REPORT_STATUS[item.status])}</span></h3>
+            <p>${h(item.location)}</p>
+            <div class="citizen-record-meta">
+              <time datetime="${h(item.updatedAt)}">${date(item.updatedAt)}</time>
+              <small>编号 ${h(item.id)}</small>
+            </div>
+          </div>
+          <button type="button" class="secondary-btn citizen-record-action" data-report-id="${h(item.id)}">查看详情</button>
         </article>`).join("") : blank("暂无符合条件的上报");
       target.querySelectorAll("[data-report-id]").forEach((button) => {
         button.onclick = () => void showDetail(button.dataset.reportId);

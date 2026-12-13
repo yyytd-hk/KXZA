@@ -341,6 +341,14 @@ async function checkCitizenBrowser() {
       );
       return top >= headerBottom - 1;
     })(),
+    newReportControlsFit: [...document.querySelectorAll(".citizen-feature-new-report [data-new-report] form :is(input, select, textarea, button)")]
+      .every((control) => {
+        const box = control.getBoundingClientRect();
+        const feature = document.querySelector("#citizen-feature").getBoundingClientRect();
+        return box.left >= feature.left - 1 &&
+          box.right <= feature.right + 1 &&
+          control.scrollWidth <= control.clientWidth + 1;
+      }),
     featureWidth: document.querySelector("#citizen-feature")?.getBoundingClientRect().width || 0,
     overflowing: [...document.querySelectorAll("body *")]
       .filter((item) => item.getBoundingClientRect().right > innerWidth + 1)
@@ -351,7 +359,8 @@ async function checkCitizenBrowser() {
     citizenMobileState.hasCamera &&
     citizenMobileState.centeredReportPage &&
     citizenMobileState.headingAlign === "center" &&
-    citizenMobileState.toastBelowHeader;
+    citizenMobileState.toastBelowHeader &&
+    citizenMobileState.newReportControlsFit;
   if (!citizenMobileFits) {
     throw new Error(`Citizen workspace overflows the mobile viewport or lacks camera input: ${JSON.stringify(citizenMobileState)}`);
   }
@@ -479,6 +488,40 @@ async function checkCitizenBrowser() {
   `);
   await browserLogin("citizen", "browsercitizen", "Citizen01", "citizen-reports");
   await waitForExpression(`Boolean(document.querySelector(".app-shell.role-citizen [data-action=open-notifications] #notification-count:not(.hidden)"))`);
+  await command("Emulation.setDeviceMetricsOverride", { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false });
+  await waitForExpression(`Boolean(document.querySelector(".citizen-record"))`);
+  const wideReportCards = await evaluate(`(() => {
+    const cards = [...document.querySelectorAll(".citizen-record")];
+    return {
+      count: cards.length,
+      maxButtonFont: Math.max(...cards.map((card) => parseFloat(getComputedStyle(card.querySelector(".citizen-record-action")).fontSize))),
+      allContained: cards.every((card) => {
+        const cardBox = card.getBoundingClientRect();
+        const button = card.querySelector(".citizen-record-action");
+        const buttonBox = button.getBoundingClientRect();
+        return buttonBox.left >= cardBox.left - 1 &&
+          buttonBox.right <= cardBox.right + 1 &&
+          card.scrollWidth <= card.clientWidth + 1 &&
+          button.scrollWidth <= button.clientWidth + 1;
+      })
+    };
+  })()`);
+  if (!wideReportCards.count || !wideReportCards.allContained || wideReportCards.maxButtonFont > 14) {
+    throw new Error(`Wide citizen report cards overflow: ${JSON.stringify(wideReportCards)}`);
+  }
+  await screenshot("16a-citizen-report-list-1600.png");
+  await command("Emulation.setDeviceMetricsOverride", { width: 1024, height: 900, deviceScaleFactor: 1, mobile: false });
+  await sleep(150);
+  const mediumReportCards = await evaluate(`[...document.querySelectorAll(".citizen-record")].every((card) => {
+    const cardBox = card.getBoundingClientRect();
+    const buttonBox = card.querySelector(".citizen-record-action").getBoundingClientRect();
+    return buttonBox.left >= cardBox.left - 1 &&
+      buttonBox.right <= cardBox.right + 1 &&
+      card.scrollWidth <= card.clientWidth + 1;
+  })`);
+  if (!mediumReportCards) throw new Error("Citizen report cards overflow at 1024px.");
+  await screenshot("16b-citizen-report-list-1024.png");
+  await command("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
   await evaluate(`document.querySelector(".app-shell.role-citizen [data-action=open-notifications]").click()`);
   await waitForExpression(`Boolean(document.querySelector("[data-action=open-citizen-report]"))`);
   await evaluate(`document.querySelector("[data-action=open-citizen-report]").click()`);
